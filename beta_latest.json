@@ -1,6 +1,6 @@
 {
   "schema": "beta_latest_v1",
-  "generated_at_bj": "2026-11-30T10:30:02.601734+08:00",
+  "generated_at_bj": "2026-11-30T10:48:05.503859+08:00",
   "slate_bj": "2026-11-30",
   "rule": "net-move lean, never strong; NBA footprints expanded-layer only, no gate, no star removal; opening-shell filter applied (best_back<=1.05 or best_lay>=100 skipped)",
   "data_as_of": {
@@ -8940,6 +8940,163 @@
         },
         "note": "展开层 only; DK single source; does not change star"
       }
+    },
+    "20261130-OKC-BKN": {
+      "away": "OKC",
+      "home": "BKN",
+      "tipoff_bj": "2026-12-01T08:30:00+08:00",
+      "phase": "preview",
+      "is_preview": true,
+      "preview": true,
+      "beta_lean": null,
+      "star": null,
+      "final_score": null,
+      "company_line": {
+        "ml_away_decimal": 1.3831,
+        "ml_home_decimal": 3.14,
+        "spread_home": 7.5,
+        "total": 226.5,
+        "book_id": 15,
+        "as_of_bj": "2026-11-30T10:45:31.578501+08:00",
+        "source": "ESPN/DK last dense tick (preview line, not close)"
+      },
+      "note": "预告：只报对阵、开赛时间、公司盘口线，不带星、不写结论",
+      "strips": {
+        "prophetx": {
+          "events_total": 0,
+          "events_display_last7": [],
+          "net_pts": 0.0,
+          "lean": "flat",
+          "open_p": null,
+          "close_p": null,
+          "ticks": 0
+        },
+        "kalshi": {
+          "events_total": 0,
+          "events_display_last7": [],
+          "net_pts": 0.5,
+          "lean": "flat",
+          "open_p": 27.5,
+          "close_p": 28.0,
+          "ticks": 5
+        },
+        "polymarket": {
+          "events_total": 0,
+          "events_display_last7": [],
+          "net_pts": 0.0,
+          "lean": "flat",
+          "open_p": 27.5,
+          "close_p": 27.5,
+          "ticks": 5
+        }
+      },
+      "company_lines": {
+        "book_id": 15,
+        "ml_away_decimal": 1.3831,
+        "ml_home_decimal": 3.14,
+        "spread_home": 7.5,
+        "total": 226.5,
+        "as_of_bj": "2026-11-30T10:45:31.578501+08:00",
+        "line_kind": "preview",
+        "source": "ESPN/DK last dense tick",
+        "flip_flag": false,
+        "bet365_spread_home": null,
+        "median_spread_home": null
+      },
+      "betfair_reading": null,
+      "exchange_money": {
+        "kalshi": {
+          "away": {
+            "code": "OKC",
+            "bid": 0.73,
+            "ask": 0.74,
+            "volume_usd": 2518.19,
+            "open_interest": 2272.8,
+            "buy": {
+              "shares": 2205.3,
+              "usd": 1644.99,
+              "trades": 175
+            },
+            "sell": {
+              "shares": 312.89,
+              "usd": 82.56,
+              "trades": 19
+            },
+            "total_shares": 2518.19,
+            "total_usd": 1727.55,
+            "volume_fp": 2518.19
+          },
+          "home": {
+            "code": "BKN",
+            "bid": 0.27,
+            "ask": 0.29,
+            "volume_usd": 3909.92,
+            "open_interest": 3793.92,
+            "buy": {
+              "shares": 3658.65,
+              "usd": 1034.09,
+              "trades": 106
+            },
+            "sell": {
+              "shares": 277.04,
+              "usd": 202.34,
+              "trades": 24
+            },
+            "total_shares": 3935.69,
+            "total_usd": 1236.43,
+            "volume_fp": 3935.69
+          },
+          "as_of_bj": "2026-11-30T10:45:31.578501+08:00",
+          "source": "Kalshi markets API volume_fp per team (lifetime)",
+          "shadow_as_of_bj": "2026-11-30T10:47:19.606196+08:00",
+          "shadow_window_start_bj": "2026-11-27T18:08:50.013383+08:00",
+          "shadow_trades_count": 324,
+          "shadow_source": "Kalshi trade-api trades, per-team taker_side yes/no"
+        },
+        "polymarket": {
+          "away": {
+            "code": "OKC",
+            "traded_usd": 726.04,
+            "buy": {
+              "shares": 986.79,
+              "usd": 726.04,
+              "trades": 22
+            },
+            "sell": {
+              "shares": 0.0,
+              "usd": 0.0,
+              "trades": 0
+            },
+            "total_shares": 986.79
+          },
+          "home": {
+            "code": "BKN",
+            "traded_usd": 76.7,
+            "buy": {
+              "shares": 276.21,
+              "usd": 76.7,
+              "trades": 15
+            },
+            "sell": {
+              "shares": 0.0,
+              "usd": 0.0,
+              "trades": 0
+            },
+            "total_shares": 276.21
+          },
+          "whole_market_volume_usd": 1250.0153369999998,
+          "as_of_bj": "2026-11-30T10:45:31.578501+08:00",
+          "window_start_bj": "2026-11-24T02:05:16+08:00",
+          "backfill_complete": true,
+          "trades_count": 37,
+          "last_updated_bj": "2026-11-30T10:47:28.928073+08:00",
+          "source": "Polymarket data-api trades, per-outcome sum(size*price) + buy/sell split"
+        },
+        "display_only": true,
+        "note": "只显示，不进星；份数合计对得上交易所总成交，金额合计是实际现金、对不上份数是正常的（价不到1）"
+      },
+      "footprints": null,
+      "upset_footprints": null
     }
   },
   "por_final_expanded_footprints_only": {
@@ -8954,7 +9111,7 @@
   "daily_summary": {
     "date_bj": "2026-11-30",
     "us_date": null,
-    "generated_at_bj": "2026-11-30T10:30:02.601734+08:00",
+    "generated_at_bj": "2026-11-30T10:48:05.503859+08:00",
     "predicted": 0,
     "correct": 0,
     "wrong": 0,
