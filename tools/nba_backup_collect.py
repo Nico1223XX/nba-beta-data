@@ -789,7 +789,7 @@ def main():
         elif p_err:
             legs["polymarket"]["err"] = p_err
         tick = {
-            "tick_id": "dense-%s-%s" % (gid, now_utc.strftime("%Y%m%dT%H%M%S")),
+            "tick_id": "dense-%s-%s" % (gid, now_bj.strftime("%Y%m%dT%H%M%S")),
             "observed_at": now_utc.isoformat().replace("+00:00", "Z"),
             "observed_at_bj": now_bj.isoformat(),
             "minutes_to_tipoff": round(
