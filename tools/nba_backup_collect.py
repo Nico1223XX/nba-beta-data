@@ -32,6 +32,25 @@ RISK CONTROLS (Nico, 2026-11-19 -- maximum risk avoidance):
   from forward-validation samples until proven clean.
 - The collector never writes to the production store and never touches
   beta_publish.py / beta_v2.py / MODEL.md / games.jsonl.
+- CROSS-GAME GUARDS (2026-12-03: ESPN once returned WAS-MIA's line
+  inside UTA-POR's odds object, 12:15 run). Every leg is checked
+  against its own game's teams before write: ESPN odds objects must
+  name this game's teams (Guard 1) and no two games in one run may
+  share an identical moneyline (Guard 2); Kalshi markets must carry
+  this event's ticker and only this game's team codes; Polymarket
+  events must match the requested slug and its outcomes must be this
+  game's two short names; ProphetX rows must match a window game by
+  (gid, date) with matching moneyline abbreviations. The total gate
+  (gate_dense_games / gate_px_ticks) re-checks every leg right before
+  write: a failing leg is dropped (None), a game with no legs left is
+  dropped whole, and every drop is recorded in snapshot
+  "gate_alarms" (schema /2) for the local merge job to alarm on.
+  Dropping a leg is safe -- the next run re-collects -- writing a
+  wrong line is not. The dup guard can false-positive when two games
+  genuinely share one moneyline (both ~-142 favourites, e.g.
+  2026-11-30 17:05 BOS-DAL/NOP-SAC, confirmed real by AN/Kambi/
+  Pinnacle); both legs are dropped then, and the next run restores
+  them -- that is the intended safe direction.
 
 Force (test only): --force, or env BACKUP_FORCE_COLLECT=true (set by the
 workflow's workflow_dispatch input), or config force_collect=true.
@@ -55,6 +74,19 @@ from datetime import datetime, timezone, timedelta
 BJ = timezone(timedelta(hours=8))
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"}
 ABBR = {"WSH": "WAS", "SA": "SAS", "NO": "NOP", "GS": "GSW", "UTAH": "UTA", "NY": "NYK"}
+# Polymarket winner-market outcome short names, one per team (verified
+# empirically from all 253 journal snapshots, 2026-11-19..2026-12-03:
+# exactly these 30 names occur, each game carries its two teams' names).
+POLY_SHORT = {
+    "ATL": "Hawks", "BKN": "Nets", "BOS": "Celtics", "CHA": "Hornets",
+    "CHI": "Bulls", "CLE": "Cavaliers", "DAL": "Mavericks", "DEN": "Nuggets",
+    "DET": "Pistons", "GSW": "Warriors", "HOU": "Rockets", "IND": "Pacers",
+    "LAC": "Clippers", "LAL": "Lakers", "MEM": "Grizzlies", "MIA": "Heat",
+    "MIL": "Bucks", "MIN": "Timberwolves", "NOP": "Pelicans", "NYK": "Knicks",
+    "OKC": "Thunder", "ORL": "Magic", "PHI": "76ers", "PHX": "Suns",
+    "POR": "Trail Blazers", "SAC": "Kings", "SAS": "Spurs", "TOR": "Raptors",
+    "UTA": "Jazz", "WAS": "Wizards",
+}
 ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard"
 KALSHI_BASE = "https://api.elections.kalshi.com/trade-api/v2"
 POLY_BASE = "https://gamma-api.polymarket.com"
@@ -92,7 +124,10 @@ def gid_of(away, home):
 
 # ---------------------------------------------------------------- ESPN
 def espn_games(now_bj):
-    """(events, err) -- scoreboard for US today and tomorrow.
+    """(events, err, team_mismatch) -- scoreboard for US today and tomorrow.
+
+    team_mismatch lists game_ids whose odds object failed the team check
+    (Guard 1) and was dropped, so the caller can report it.
 
     Each event carries "us_date": the US date it was fetched under.
     The US date is the key for EVERYTHING downstream -- the production
@@ -101,9 +136,20 @@ def espn_games(now_bj):
     US game: game_id 20261119-..., ticker KXNBAGAME-26NOV19..., slug
     nba-...-2026-11-19). Using the UTC or Beijing date here silently
     matches nothing (Kalshi/Poly return empty, and the merge files the
-    ticks under games_not_in_lib)."""
+    ticks under games_not_in_lib).
+
+    The us_date is derived from the event's OWN tipoff (tipoff in
+    US Eastern = Beijing time minus 13h), NOT from the date the
+    scoreboard was queried under: ESPN can list an event under the
+    neighbouring date's scoreboard, and the query date would then
+    mis-key the game_id AND the Kalshi ticker AND the Poly slug --
+    for two meetings of the same teams on adjacent days that points
+    every leg at the wrong game. Events seen twice (both date
+    fetches) are deduplicated by game_id."""
     today_us = (now_bj - timedelta(hours=13)).date()
     out, err = [], None
+    team_mismatch = []
+    seen_gid = set()
     for d in (today_us, today_us + timedelta(days=1)):
         ds = d.strftime("%Y%m%d")
         data, e = fetch_json("%s?dates=%s" % (ESPN_BASE, ds))
@@ -124,18 +170,34 @@ def espn_games(now_bj):
                 away = next(t for t in teams if t.get("homeAway") == "away")
                 ha = ABBR.get(home["team"]["abbreviation"], home["team"]["abbreviation"])
                 aa = ABBR.get(away["team"]["abbreviation"], away["team"]["abbreviation"])
+                # US date of tipoff from the event itself, not the query date.
+                us_date = (dt.astimezone(BJ) - timedelta(hours=13)).date()
+                ds = us_date.strftime("%Y%m%d")
+                gid = ds + "-" + gid_of(aa, ha)
+                if gid in seen_gid:
+                    continue
+                seen_gid.add(gid)
+                odds = (comp.get("odds") or [None])[0]
+                # Guard 1 (2026-12-03 cross-game incident): the odds object
+                # must belong to this game. If ESPN returns another game's
+                # odds in this event, drop the leg instead of writing a
+                # wrong line.
+                probe = {"away": aa, "home": ha}
+                if odds is not None and not _odds_teams_match(probe, odds):
+                    team_mismatch.append(gid)
+                    odds = None
                 out.append({
-                    "game_id": ds + "-" + gid_of(aa, ha),
+                    "game_id": gid,
                     "away": aa, "home": ha,
                     "tipoff_utc": dt,
                     "tipoff_bj": dt.astimezone(BJ),
-                    "us_date": d,
+                    "us_date": us_date,
                     "status": ev.get("status", {}).get("type", {}).get("state", ""),
-                    "odds": (comp.get("odds") or [None])[0],
+                    "odds": odds,
                 })
             except Exception:  # noqa: BLE001
                 continue
-    return out, err
+    return out, err, team_mismatch
 
 
 def _american_odds(side):
@@ -143,16 +205,75 @@ def _american_odds(side):
 
     Current shape: {"close": {"odds": "-243"}, "open": {"odds": "-334"}};
     older shape had a flat "summary". Prefer close, then summary, then open.
+    close is the reliable current line; summary is intermittent and was
+    the stale field in the 2026-12-03 cross-game incident (UTA-POR got
+    WAS-MIA's summary values).
     """
     if not isinstance(side, dict):
         return None
+    for key in ("close",):
+        node = side.get(key)
+        if isinstance(node, dict) and node.get("odds"):
+            return node["odds"]
     if side.get("summary"):
         return side["summary"]
-    for key in ("close", "open"):
+    for key in ("open",):
         node = side.get(key)
         if isinstance(node, dict) and node.get("odds"):
             return node["odds"]
     return None
+
+
+def _odds_teams_match(ev, odds):
+    """True if the odds object belongs to this event's game.
+
+    The odds entry carries awayTeamOdds/homeTeamOdds with team
+    abbreviations; they must match the event's away/home teams (after
+    the ABBR mapping). If the odds object has no team fields we cannot
+    verify -- return True and let the duplicate guard be the backstop.
+    """
+    try:
+        ao = (odds or {}).get("awayTeamOdds") or {}
+        ho = (odds or {}).get("homeTeamOdds") or {}
+        at = ((ao.get("team") or {}).get("abbreviation"))
+        ht = ((ho.get("team") or {}).get("abbreviation"))
+        if at is None and ht is None:
+            return True
+        if at is not None and ABBR.get(at, at) != ev.get("away"):
+            return False
+        if ht is not None and ABBR.get(ht, ht) != ev.get("home"):
+            return False
+        return True
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def drop_dup_espn_legs(games_out):
+    """Guard 2 (2026-12-03 cross-game incident): drop the ESPN leg for
+    every game sharing an identical moneyline with another game in the
+    same run, and return the dropped game_ids (sorted).
+
+    Two different NBA games essentially never have an identical
+    (away, home) moneyline pair; an identical pair means one game's
+    line was copied into another. Dropping is safe; the next run
+    re-collects. Mutates games_out in place."""
+    seen = {}
+    dup = set()
+    for gid, g in (games_out or {}).items():
+        dt = (g or {}).get("dense_tick") or {}
+        oe = dt.get("odds_espn") or {}
+        ml = oe.get("moneyline") or {}
+        key = (ml.get("away"), ml.get("home"))
+        if key == (None, None):
+            continue
+        if key in seen:
+            dup.add(gid)
+            dup.add(seen[key])
+        else:
+            seen[key] = gid
+    for gid in dup:
+        games_out[gid]["dense_tick"]["odds_espn"] = None
+    return sorted(dup)
 
 
 def espn_close_odds(ev):
@@ -181,7 +302,19 @@ def kalshi_anchor(g):
     *_dollars / *_fp variants (already in dollars, e.g. 0.30 = 30%);
     the old cent fields (yes_bid/yes_ask/last_price) are null and must
     NOT be used. Team code = market ticker after the last "-" (e.g.
-    KXNBAGAME-26NOV19GSWMEM-GSW -> GSW)."""
+    KXNBAGAME-26NOV19GSWMEM-GSW -> GSW).
+
+    Cross-game guards (2026-12-03 audit):
+    - each market's event_ticker must equal the requested ticker; a
+      market from another event is skipped (the API filters by
+      event_ticker, but a wrong ticker -- e.g. a us_date slip -- would
+      otherwise return the other meeting of the same two teams, whose
+      team codes still pass the filter below).
+    - only markets whose team code is one of this game's two teams
+      are accepted; anything else is skipped.
+    - a second market for the same team code is ignored (first wins).
+    A market is therefore only ever filed under the game its ticker
+    and its team both name."""
     ticker = "KXNBAGAME-%s%s%s" % (
         g["us_date"].strftime("%y%b%d").upper(),
         g["away"], g["home"])
@@ -190,10 +323,17 @@ def kalshi_anchor(g):
     if data is None:
         return None, err
     out = {}
+    ticker_mismatch = 0
     for m in data.get("markets", []):
         try:
+            et = m.get("event_ticker")
+            if et is not None and et != ticker:
+                ticker_mismatch += 1
+                continue
             code = (m.get("ticker") or "").rsplit("-", 1)[-1]
             if code not in (g["away"], g["home"]):
+                continue
+            if code in out:
                 continue
             bid = m.get("yes_bid_dollars")
             ask = m.get("yes_ask_dollars")
@@ -207,12 +347,26 @@ def kalshi_anchor(g):
                          "volume": float(m.get("volume_fp") or 0)}
         except Exception:  # noqa: BLE001
             continue
+    if ticker_mismatch and not out:
+        return None, "event_ticker_mismatch"
     return (out if out else None), (None if out else "no_teams")
 
 
 # ---------------------------------------------------------------- Poly
 def poly_anchor(g):
-    """Polymarket anchor (winner-market prices) or (None, err). Slug uses the US date."""
+    """Polymarket anchor (winner-market prices) or (None, err). Slug uses the US date.
+
+    Cross-game guards (2026-12-03 audit):
+    - the returned event's slug must equal the requested slug; a
+      differently-slugged event (wrong game, or the other meeting of
+      the same teams on another date) is dropped, never filed.
+    - the winner-market outcomes must be exactly this game's two
+      teams' short names (POLY_SHORT); any other outcome set means
+      the market is not this game's winner market.
+    - the first market is the winner market only if its outcomes
+      pass the check above; a spread/total market first in the list
+      fails the outcome check and is dropped, not misread as prices.
+    """
     d = g["us_date"].strftime("%Y-%m-%d")
     slug = "nba-%s-%s-%s" % (g["away"].lower(), g["home"].lower(), d)
     data, err = fetch_json("%s/events?slug=%s" % (POLY_BASE, slug))
@@ -222,6 +376,8 @@ def poly_anchor(g):
         evs = data if isinstance(data, list) else []
         if not evs:
             return None, "no_event"
+        if evs[0].get("slug") != slug:
+            return None, "slug_mismatch"
         mkts = evs[0].get("markets", [])
         if not mkts:
             return None, "no_markets"
@@ -230,6 +386,9 @@ def poly_anchor(g):
         prices = [float(x) for x in json.loads(m0.get("outcomePrices", "[]"))]
         if len(outcomes) != len(prices) or len(outcomes) < 2:
             return None, "bad_market"
+        want = {POLY_SHORT.get(g["away"]), POLY_SHORT.get(g["home"])}
+        if set(outcomes) != want:
+            return None, "outcomes_mismatch"
         vol = None
         try:
             vol = float(m0.get("volume", 0))
@@ -313,7 +472,7 @@ def prophetx_moneyline(ev, gid):
         for c in ev.get("competitors", []) or []:
             comps[c.get("id")] = c.get("abbreviation")
             comps[str(c.get("id"))] = c.get("abbreviation")
-        away_abbr, home_abbr = prophetx_sides(ev)
+        away_abbr, home_abbr, _method = prophetx_sides(ev)
         out = {}
         for levels in ml.get("selections", []) or []:
             if not levels:
@@ -349,14 +508,20 @@ def prophetx_moneyline(ev, gid):
 
 
 def prophetx_sides(ev):
-    """(away_abbr, home_abbr) for a ProphetX event.
+    """(away_abbr, home_abbr, method) for a ProphetX event.
 
     Mirrors the production collector: match the event name
     ("Away at Home", full team names) against the competitors' names
     to get abbreviations; fall back to seq 1 = away, seq 0 = home.
     The gid MUST be abbreviations (e.g. GSW-MEM), not full names --
     beta_v2 groups ProphetX rows by gid, and a full-name gid matches
-    nothing in the library."""
+    nothing in the library.
+
+    method is "name" when the event name parsed, "seq" when the seq
+    fallback was used, "none" when neither worked. A "seq" row is
+    only trusted if the total gate later matches its (gid, date)
+    against a window game: a swapped seq would produce the reversed
+    gid, which matches no window game and is dropped there."""
     name = ev.get("name") or ""
     comps = {}
     for c in ev.get("competitors", []) or []:
@@ -372,18 +537,28 @@ def prophetx_sides(ev):
             if c.get("name") == home_name.strip():
                 home = c.get("abbr")
         if away and home:
-            return away, home
+            return away, home, "name"
     away = home = None
     for c in comps.values():
         if c.get("seq") == 1:
             away = c.get("abbr")
         elif c.get("seq") == 0:
             home = c.get("abbr")
-    return away, home
+    if away and home:
+        return away, home, "seq"
+    return away, home, "none"
 
 
 def prophetx_ticks(now_utc, now_bj):
-    """ProphetX moneyline ticks in the production shadow-row format."""
+    """ProphetX moneyline ticks in the production shadow-row format.
+
+    Cross-game guard (2026-12-03 audit): two meetings of the same
+    teams within the 26h walk used to collapse onto one gid in `seen`
+    (the higher-totalStake event won, the other vanished -- and a
+    wrong-date row could be the one kept). `seen` is now keyed by
+    (gid, scheduled US date), so each meeting keeps its own row; the
+    total gate in main() drops any row whose (gid, date) matches no
+    window game."""
     evs, pages, err = prophetx_events()
     ticks, tick_err = [], 0
     seen = {}
@@ -393,7 +568,7 @@ def prophetx_ticks(now_utc, now_bj):
                 ev["scheduled"].replace("Z", "+00:00"))
             if sched > now_utc + timedelta(hours=26):
                 continue
-            away, home = prophetx_sides(ev)
+            away, home, method = prophetx_sides(ev)
             if not away or not home:
                 tick_err += 1
                 continue
@@ -409,6 +584,7 @@ def prophetx_ticks(now_utc, now_bj):
                 "event_id": ev.get("event_id") or ev.get("id"),
                 "gid": gid,
                 "scheduled": ev.get("scheduled"),
+                "sides_method": method,
                 "moneyline": {"away": ml["away"],
                               "home": ml["home"],
                               "totalStake": total},
@@ -416,14 +592,114 @@ def prophetx_ticks(now_utc, now_bj):
                 "total_totalStake": None,
                 "source": "backup",
             }
-            if gid in seen and (seen[gid].get("moneyline", {}).get("totalStake") or 0) >= (total or 0):
+            us_date = (sched.astimezone(BJ) - timedelta(hours=13)).date()
+            key = (gid, str(us_date))
+            if key in seen and (seen[key].get("moneyline", {}).get("totalStake") or 0) >= (total or 0):
                 continue
-            seen[gid] = row
+            seen[key] = row
             ticks.append(row)
         except Exception:  # noqa: BLE001
             tick_err += 1
     return ticks, {"events": len(evs), "pages": pages, "err": err,
                    "tick_err": tick_err}
+
+
+# ---------------------------------------------------------------- total gate
+def gate_dense_games(games_out, window_map):
+    """Total gate for dense ticks (2026-12-03 audit).
+
+    window_map: {game_id: (away, home, us_date_str)} from the ESPN
+    window. For every game, each leg's teams must be this game's
+    teams:
+    - kalshi: keys must be a subset of {away, home}; a foreign team
+      key drops the whole kalshi leg.
+    - polymarket: prices keys must be exactly the two teams' short
+      names (POLY_SHORT); anything else drops the whole leg.
+    - espn: no team labels survive into the tick -- Guard 1 checked
+      the odds object at fetch time and Guard 2 deduped identical
+      moneylines across games just before this gate -- so there is
+      nothing further to check here; the leg stands or falls on
+      those two guards.
+    A dropped leg is set to None and recorded in alarms; a game whose
+    every leg ends up None is removed from games_out entirely and
+    recorded as game_dropped. Mutates games_out in place.
+    Returns the alarms list."""
+    alarms = []
+    for gid in list(games_out.keys()):
+        away, home, _usd = window_map.get(gid, (None, None, None))
+        if away is None:
+            alarms.append({"game_id": gid, "leg": "game",
+                           "reason": "game_not_in_window"})
+            del games_out[gid]
+            continue
+        tick = (games_out[gid] or {}).get("dense_tick") or {}
+        ea = tick.get("exchange_anchor") or {}
+        k = ea.get("kalshi")
+        if k is not None and not set(k.keys()) <= {away, home}:
+            alarms.append({"game_id": gid, "leg": "kalshi",
+                           "reason": "foreign_team_keys:%s" % sorted(k.keys())})
+            ea["kalshi"] = None
+        p = ea.get("polymarket")
+        if p is not None:
+            pr = (p or {}).get("prices") or {}
+            want = {POLY_SHORT.get(away), POLY_SHORT.get(home)}
+            if set(pr.keys()) != want:
+                alarms.append({"game_id": gid, "leg": "polymarket",
+                               "reason": "outcomes_not_teams:%s" % sorted(pr.keys())})
+                ea["polymarket"] = None
+        legs_left = [ea.get("kalshi"), ea.get("polymarket"),
+                     tick.get("odds_espn")]
+        if all(v is None for v in legs_left):
+            alarms.append({"game_id": gid, "leg": "game",
+                           "reason": "all_legs_null_or_dropped"})
+            del games_out[gid]
+    return alarms
+
+
+def gate_px_ticks(px_ticks, window_map):
+    """Total gate for ProphetX rows (2026-12-03 audit).
+
+    window_map: {game_id: (away, home, us_date_str)}. A row is kept
+    only if (gid, scheduled US date) matches a window game AND its
+    moneyline away/home abbreviations equal the gid teams. A swapped
+    sides derivation (seq fallback) produces the reversed gid, which
+    matches no window game and is dropped here. Returns
+    (kept_ticks, alarms)."""
+    window_pairs = set()
+    for gid, (away, home, usd) in window_map.items():
+        try:
+            _ds, pair = gid.split("-", 1)
+            window_pairs.add((pair, usd))
+        except Exception:  # noqa: BLE001
+            continue
+    kept, alarms = [], []
+    for t in px_ticks or []:
+        gid = t.get("gid") or ""
+        sched = t.get("scheduled")
+        try:
+            sdt = datetime.fromisoformat((sched or "").replace("Z", "+00:00"))
+            usd = str((sdt.astimezone(BJ) - timedelta(hours=13)).date())
+        except Exception:  # noqa: BLE001
+            alarms.append({"game_id": gid, "leg": "prophetx",
+                           "reason": "bad_scheduled:%s" % (sched,)})
+            continue
+        ml = (t.get("moneyline") or {})
+        ma = ((ml.get("away") or {}).get("abbr"))
+        mh = ((ml.get("home") or {}).get("abbr"))
+        try:
+            a, h = gid.split("-")
+        except Exception:  # noqa: BLE001
+            a, h = None, None
+        if (gid, usd) not in window_pairs:
+            alarms.append({"game_id": gid, "leg": "prophetx",
+                           "reason": "gid_date_not_in_window:%s" % usd})
+            continue
+        if ma != a or mh != h:
+            alarms.append({"game_id": gid, "leg": "prophetx",
+                           "reason": "moneyline_abbr_mismatch:%s/%s" % (ma, mh)})
+            continue
+        kept.append(t)
+    return kept, alarms
 
 
 # ---------------------------------------------------------------- main
@@ -487,11 +763,13 @@ def main():
     except Exception:  # noqa: BLE001
         pass
 
-    games, err = espn_games(now_bj)
+    games, err, espn_team_mismatch = espn_games(now_bj)
     window = [g for g in games
               if g["status"] in ("pre", "")
               and timedelta(0) <= (g["tipoff_bj"] - now_bj) <= timedelta(hours=24)]
-    legs = {"espn": {"games_in_window": len(window), "err": err},
+    legs = {"espn": {"games_in_window": len(window), "err": err,
+                     "team_mismatch": espn_team_mismatch,
+                     "dup_dropped": []},
             "kalshi": {"games_ok": 0, "err": None},
             "polymarket": {"games_ok": 0, "err": None},
             "prophetx": {"ticks": 0, "err": None}}
@@ -530,12 +808,40 @@ def main():
         }
         games_out[gid] = {"dense_tick": tick}
 
+    # Guard 2 (2026-12-03 cross-game incident): two different games in
+    # one run must never share an identical ESPN moneyline. Identical
+    # (away, home) decimals across games means one game's line was
+    # copied into another (ESPN returned a misaligned odds object).
+    # Drop the ESPN leg for every game sharing the duplicated value and
+    # record it; the next run (5 min later) re-collects. Dropping a leg
+    # is safe; writing a wrong line is not.
+    legs["espn"]["dup_dropped"] = drop_dup_espn_legs(games_out)
+
+    # Total gate (2026-12-03 audit): before anything is written, every
+    # leg of every tick must name this game's teams. A failing leg is
+    # dropped (None), a game with no legs left is dropped whole, and
+    # every drop is recorded in gate_alarms, which the local merge job
+    # surfaces to the alarm channel (one wake per hour at most).
+    window_map = {g["game_id"]: (g["away"], g["home"], str(g["us_date"]))
+                  for g in window}
+    gate_alarms = []
+    for gid in legs["espn"]["dup_dropped"]:
+        gate_alarms.append({"game_id": gid, "leg": "espn",
+                            "reason": "dup_moneyline"})
+    for gid in espn_team_mismatch:
+        gate_alarms.append({"game_id": gid, "leg": "espn",
+                            "reason": "team_mismatch"})
+    gate_alarms += gate_dense_games(games_out, window_map)
+
     px_ticks, px_info = prophetx_ticks(now_utc, now_bj)
+    px_ticks, px_alarms = gate_px_ticks(px_ticks, window_map)
+    gate_alarms += px_alarms
     legs["prophetx"] = {"ticks": len(px_ticks), "err": px_info.get("err"),
-                        "tick_err": px_info.get("tick_err")}
+                        "tick_err": px_info.get("tick_err"),
+                        "gate_dropped": len(px_alarms)}
 
     snapshot = {
-        "schema": "nba-backup-gap-snapshot/1",
+        "schema": "nba-backup-gap-snapshot/2",
         "run_id": str(run_id),
         "collected_at_utc": now_utc.isoformat().replace("+00:00", "Z"),
         "collected_at_bj": now_bj.isoformat(),
@@ -543,6 +849,7 @@ def main():
         "board_age_min_at_collect": age,
         "forced": forced,
         "legs": legs,
+        "gate_alarms": gate_alarms,
         "games": games_out,
         "prophetx_ticks": px_ticks,
     }
@@ -554,6 +861,8 @@ def main():
                "board_age_min": age, "forced": forced,
                "games": len(games_out),
                "prophetx_ticks": len(px_ticks),
+               "gate_alarms": len(gate_alarms),
+               "gate_alarm_games": sorted({a.get("game_id") for a in gate_alarms}),
                "legs": {k: (v.get("games_ok", v.get("ticks",
                                                    v.get("games_in_window"))))
                         for k, v in legs.items()},
