@@ -13,7 +13,7 @@ name: NBA backup collector (gap data via artifacts only)
 # still fires ~1x per 6-8h, no cron tweak can fix it and the next
 # step (external trigger vs accept) is Nico's call, not a cron edit.
 # FIRST checks whether the local VM is alive (beta_latest.json
-# freshness, 10-min threshold, aligned with the liveness alarm).
+# freshness, 5-min threshold, aligned with the liveness alarm).
 # If the board is fresh, exits WITHOUT collecting. Only when the
 # board is stale does it collect one snapshot of the 4 legs
 # (ESPN/Kalshi/Polymarket/ProphetX) and upload it as a GitHub
@@ -26,7 +26,8 @@ name: NBA backup collector (gap data via artifacts only)
 #   discovers artifacts through the GitHub API (needs the PAT).
 # - Kill switch: backup_config.json "enabled": false disables
 #   collection instantly (the collector exits before any fetch).
-# - Conservative threshold: stale_minutes 10 in backup_config.json.
+# - Conservative threshold: stale_minutes 5 in backup_config.json
+#   (was 10; lowered 2026-12-05 after a 9-min-stale board was skipped).
 # - NO DKNet leg in v1 (Playwright on the runner is unverified):
 #   odds + company line only. DKNet is a v2 candidate.
 # - AN is skipped (blocked from runner IPs); ESPN covers the company line.

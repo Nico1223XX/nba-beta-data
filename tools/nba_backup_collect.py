@@ -3,7 +3,7 @@
 
 Runs on a 5-min cron. FIRST checks whether the local VM is alive by
 reading the checked-out beta_latest.json's generated_at_bj. If the board
-is fresher than stale_minutes (default 10, aligned with the liveness
+is fresher than stale_minutes (default 5, aligned with the liveness
 alarm), exits WITHOUT collecting. Only when the board is stale does it
 collect one snapshot of the 4 odds/company legs (ESPN, Kalshi,
 Polymarket, ProphetX) and write gap_snapshot.json for upload as a
@@ -14,8 +14,11 @@ RISK CONTROLS (Nico, 2026-11-19 -- maximum risk avoidance):
 - Kill switch: backup_config.json "enabled": false disables collection
   instantly (the collector exits with decision "disabled" before any
   fetch). The same flag disables the local merge job.
-- Conservative threshold: stale_minutes 10 (was 8). A transient push
-  hiccup under 10 min must NOT trigger a collection.
+- Conservative threshold: stale_minutes 5 (was 10; lowered 2026-12-05
+  after the 06:05 run skipped a 9-min-stale board and cost 26 min of
+  dense coverage). A transient push hiccup under 5 min must NOT
+  trigger a collection; a false collection is harmless (shadow-only,
+  deduped, never auto-written to production).
 - NO DKNet leg in v1: Playwright on the runner is unverified, so the
   DK Network splits leg is DROPPED. v1 ships odds + company line only
   (ESPN/Kalshi/Polymarket/ProphetX). DKNet is a v2 candidate, re-added
@@ -718,7 +721,7 @@ def main():
             cfg = json.load(f)
     except Exception:  # noqa: BLE001
         cfg = {}
-    stale_min = float(cfg.get("stale_minutes", 10))
+    stale_min = float(cfg.get("stale_minutes", 5))
     forced = bool(args.force or cfg.get("force_collect")
                   or os.environ.get("BACKUP_FORCE_COLLECT") == "true")
     enabled = cfg.get("enabled", True)
