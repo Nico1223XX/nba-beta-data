@@ -662,12 +662,14 @@ def gate_dense_games(games_out, window_map):
 def gate_px_ticks(px_ticks, window_map):
     """Total gate for ProphetX rows (2026-12-03 audit).
 
-    window_map: {game_id: (away, home, us_date_str)}. A row is kept
-    only if (gid, scheduled US date) matches a window game AND its
-    moneyline away/home abbreviations equal the gid teams. A swapped
-    sides derivation (seq fallback) produces the reversed gid, which
-    matches no window game and is dropped here. Returns
-    (kept_ticks, alarms)."""
+    window_map: {game_id: (away, home, us_date_str)} -- for the px
+    gate this is ALL pre-game ESPN games today+tomorrow (2026-12-06
+    fix: the 24h dense window dropped genuine rows for games 24-26h
+    out, e.g. PHX-HOU). A row is kept only if (gid, scheduled US
+    date) matches a window game AND its moneyline away/home
+    abbreviations equal the gid teams. A swapped sides derivation
+    (seq fallback) produces the reversed gid, which matches no window
+    game and is dropped here. Returns (kept_ticks, alarms)."""
     window_pairs = set()
     for gid, (away, home, usd) in window_map.items():
         try:
@@ -827,6 +829,20 @@ def main():
     # surfaces to the alarm channel (one wake per hour at most).
     window_map = {g["game_id"]: (g["away"], g["home"], str(g["us_date"]))
                   for g in window}
+    # ProphetX window (2026-12-06 gate false-alarm fix): ProphetX
+    # fetches a 26h horizon but the dense window is 24h, so a game
+    # 24-26h out had its genuine ProphetX rows dropped by
+    # gate_px_ticks (gid_date_not_in_window) -- PHX-HOU 2026-12-06
+    # 03:41, 12 rows, plus 6 more on 12-05 (BOS-DET 1, MEM-POR 5).
+    # The px gate's scope is "a real pre-game game on ESPN's
+    # today+tomorrow boards", not "inside the 24h dense window":
+    # build its map from ALL pre-game ESPN games (no tipoff filter).
+    # Dense collection stays 24h; do not widen it to 26h (would
+    # collect dense 2h early and change backfill semantics), and do
+    # not shrink the ProphetX horizon to 24h (would lose coverage).
+    px_window_map = {g["game_id"]: (g["away"], g["home"], str(g["us_date"]))
+                     for g in games
+                     if g["status"] in ("pre", "")}
     gate_alarms = []
     for gid in legs["espn"]["dup_dropped"]:
         gate_alarms.append({"game_id": gid, "leg": "espn",
@@ -837,7 +853,7 @@ def main():
     gate_alarms += gate_dense_games(games_out, window_map)
 
     px_ticks, px_info = prophetx_ticks(now_utc, now_bj)
-    px_ticks, px_alarms = gate_px_ticks(px_ticks, window_map)
+    px_ticks, px_alarms = gate_px_ticks(px_ticks, px_window_map)
     gate_alarms += px_alarms
     legs["prophetx"] = {"ticks": len(px_ticks), "err": px_info.get("err"),
                         "tick_err": px_info.get("tick_err"),
