@@ -750,7 +750,7 @@ def main():
     except Exception:  # noqa: BLE001
         age = None
 
-    if not forced and (age is None or age < stale_min):
+    if not forced and (age is None or (0 <= age < stale_min)):
         summary = {"decision": "skip", "reason": "board_fresh",
                    "board_age_min": age, "stale_minutes": stale_min,
                    "checked_at_bj": now_bj.isoformat()}
