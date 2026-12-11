@@ -769,6 +769,11 @@ def an_splits_leg(repo_dir, window, now_utc, now_bj):
                 info["dropped"].append("an_parse:%s" % perr)
                 continue
             candidates.setdefault((pg["away"], pg["home"]), []).append(pg)
+        # Diagnostic: which slate did AN serve this requester? (Slate
+        # choice is server-side and differed runner-vs-VM on
+        # 2026-12-11: runner got 13 games, VM got 1.) Recorded so a
+        # not_in_an drop is explainable from the snapshot alone.
+        info["an_pairs"] = sorted("%s-%s" % p for p in candidates)
         ticks = {}
         for g in window:
             gid = g["game_id"]
