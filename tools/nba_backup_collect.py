@@ -29,17 +29,25 @@ RISK CONTROLS (Nico, 2026-11-19 -- maximum risk avoidance):
   runner IPs normally when given the current buildId (probe run
   48773262090). The VM publishes its current buildId to the repo
   (an_build_id.json, refreshed every publish cycle); this leg reads
-  it, makes ONE JSON request, and parses book 15 (Consensus, the
-  production splits_dense口径) with the same validation as the
-  production splits collector. FAILURE ISOLATION: any leg failure
-  (missing/stale buildId -> 404, 403/429, timeout, parse error)
-  records legs.an_splits.err and never delays or drops the other
-  four legs or the artifact upload. No retries around blocks.
-  Leg-level switch: backup_config.json "an_splits_enabled": false
-  disables only this leg; the global "enabled" kill switch still
-  disables everything before any fetch. Shadow-first like the rest:
-  ticks merge into the shadow store, production only via the
-  verified backfill discipline.
+  it and parses book 15 (Consensus, the production splits_dense口径)
+  with the same validation as the production splits collector.
+  Bounded recovery for the two residual risks (Nico 2026-12-11
+  20:49, eliminate both): hard cap 3 JSON GETs + 1 page render per
+  run. (1) Slate-mismatch retry: HTTP 200 but an expected game
+  (tipoff <=18h) missing -> one more JSON fetch after 45s, ticks
+  unioned. (2) Render fallback: HTTP 404 only (rotated buildId) ->
+  one ordinary Playwright+system-Chrome page load (install+render
+  capped 45s) recovers the fresh buildId, then one JSON fetch.
+  403/429 stop the leg immediately; no path retries around a block.
+  FAILURE ISOLATION: the leg runs after the other legs are fetched
+  and never raises; any failure records legs.an_splits attempts/err
+  and never drops the other four legs or the artifact upload.
+  Leg-level switches: backup_config.json "an_splits_enabled": false
+  disables only this leg; "an_splits_fallback_enabled": false
+  disables only the render fallback; the global "enabled" kill
+  switch still disables everything before any fetch. Shadow-first
+  like the rest: ticks merge into the shadow store, production
+  only via the verified backfill discipline.
 - Exchange cash (Kalshi/Polymarket perteam_state) is NOT collected:
   the production collectors walk trade history back to already-seen
   trades on recovery, so the cash leg self-heals without backup.
@@ -83,7 +91,11 @@ import argparse
 import json
 import os
 import re
+import shutil
+import signal
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import urllib.error
@@ -124,6 +136,21 @@ AN_ABBR_MAP = {"NY": "NYK", "SA": "SAS", "NO": "NOP", "GS": "GSW",
 # 72h stops futile requests from a clearly-dead state file while
 # covering a weekend-long absence.
 AN_BUILD_ID_MAX_AGE_HOURS = 72
+AN_PAGE_URL = AN_REFERER
+# Bounded AN recovery (2026-12-11, Nico: eliminate both residual
+# risks). Hard request cap per run: 3 JSON GETs + 1 page render.
+# - Slate-mismatch retry: one extra JSON fetch after 45s, only on
+#   HTTP 200 with an expected game (tipoff <=18h) missing.
+# - Render fallback: only on HTTP 404 (rotated buildId); install +
+#   render capped at 45s total, well inside the 8-min workflow cap.
+AN_JSON_TIMEOUT_SECS = 15
+AN_MAX_JSON_REQUESTS = 3
+AN_SLATE_RETRY_DELAY_SECS = 45
+AN_SLATE_RETRY_HORIZON_HOURS = 18
+AN_FALLBACK_TOTAL_TIMEOUT_SECS = 45
+AN_FALLBACK_INSTALL_TIMEOUT_SECS = 20
+AN_FALLBACK_RENDER_TIMEOUT_SECS = 25
+AN_PLAYWRIGHT_CORE_VERSION = "1.66.0"
 
 
 def fetch_json(url, timeout=25, attempts=2):
@@ -692,29 +719,284 @@ def an_parse_game_markets(g):
             "markets": out, "an_game_id": g.get("id")}, None
 
 
-def an_splits_leg(repo_dir, window, now_utc, now_bj):
-    """AN book-15 splits ticks for window games.
+def _an_fetch_json(build_id):
+    """One AN JSON request. Returns {status, payload, err}.
+
+    Exactly one HTTP request, hard timeout, no retry at this layer.
+    The caller decides the bounded recovery paths: slate-mismatch
+    retry only after HTTP 200, browser-render fallback only after
+    HTTP 404, immediate stop on 403/429 or any other failure."""
+    req = urllib.request.Request(
+        AN_JSON_TMPL % build_id,
+        headers=dict(UA, Referer=AN_REFERER))
+    try:
+        with urllib.request.urlopen(
+                req, timeout=AN_JSON_TIMEOUT_SECS) as resp:
+            body = resp.read().decode("utf-8", errors="ignore")
+            status = resp.status
+    except urllib.error.HTTPError as e:
+        return {"status": e.code, "payload": None,
+                "err": "http_%d" % e.code}
+    except Exception as e:  # noqa: BLE001
+        return {"status": None, "payload": None,
+                "err": "%s:%s" % (type(e).__name__, str(e)[:80])}
+    if status != 200:
+        return {"status": status, "payload": None,
+                "err": "http_%s" % status}
+    try:
+        payload = json.loads(body)
+        games = payload["pageProps"]["scoreboardResponse"]["games"]
+        if not isinstance(games, list):
+            raise ValueError("games_not_a_list")
+    except Exception as e:  # noqa: BLE001
+        return {"status": status, "payload": None,
+                "err": "json_parse:%s" % str(e)[:80]}
+    return {"status": status, "payload": payload, "err": None}
+
+
+def _an_evaluate_payload(payload, window, attempt_utc, attempt_bj):
+    """Validate/match one AN payload against the window.
+
+    Returns a result dict with ticks, missing expected games, the
+    subset whose absence justifies the one slate-mismatch retry
+    (tipoff within AN_SLATE_RETRY_HORIZON_HOURS -- AN's slate is a
+    US-date slate, so a game 18-24h out can legitimately be absent
+    and must not trigger a second request every run), ambiguous
+    game ids, parse drops, slate pairs and slate size. Matching
+    mirrors the production collector: (away, home) pair plus AN
+    start_time within 3h of tipoff; two matches = ambiguous = drop
+    that game from this attempt (a later attempt may resolve it)."""
+    an_games = payload["pageProps"]["scoreboardResponse"]["games"]
+    candidates = {}
+    parse_dropped = []
+    for g in an_games:
+        if not isinstance(g, dict):
+            continue
+        pg, perr = an_parse_game_markets(g)
+        if pg is None:
+            parse_dropped.append("an_parse:%s" % perr)
+            continue
+        candidates.setdefault((pg["away"], pg["home"]), []).append(pg)
+    ticks = {}
+    missing = []
+    missing_retry = []
+    ambiguous = []
+    for g in window:
+        gid = g["game_id"]
+        mins = (g["tipoff_bj"] - attempt_bj).total_seconds() / 60.0
+        if mins <= 0:
+            continue  # never collect in-play splits
+        tip_utc = g["tipoff_bj"].astimezone(timezone.utc)
+        matches = [pg for pg in candidates.get((g["away"], g["home"]), [])
+                   if abs((pg["start_utc"] - tip_utc).total_seconds())
+                   <= 3 * 3600]
+        if len(matches) > 1:
+            ambiguous.append(gid)
+            missing.append(gid)
+            if mins <= AN_SLATE_RETRY_HORIZON_HOURS * 60:
+                missing_retry.append(gid)
+            continue
+        if not matches:
+            missing.append(gid)
+            if mins <= AN_SLATE_RETRY_HORIZON_HOURS * 60:
+                missing_retry.append(gid)
+            continue
+        best = matches[0]
+        ticks[gid] = {
+            "tick_id": "splits-%s-%s" % (
+                gid, attempt_bj.strftime("%Y%m%dT%H%M%S")),
+            "observed_at": attempt_utc.isoformat(),
+            "observed_at_bj": attempt_bj.isoformat(),
+            "minutes_to_tipoff": round(mins, 1),
+            "interval_min": 10,
+            "source": "backup",
+            "an_game_id": best["an_game_id"],
+            "away": best["away"],
+            "home": best["home"],
+            "markets": best["markets"],
+        }
+    return {
+        "ticks": ticks,
+        "missing": missing,
+        "missing_retry": missing_retry,
+        "ambiguous": ambiguous,
+        "parse_dropped": parse_dropped,
+        "an_games_total": len(an_games),
+        "an_pairs": sorted("%s-%s" % p for p in candidates),
+    }
+
+
+def _run_bounded(cmd, timeout_secs, env=None):
+    """Run a subprocess in its own process group with a hard timeout.
+
+    Returns (returncode_or_None, stdout, stderr, err). On timeout the
+    whole process group is killed so a hung npm/Chrome cannot outlive
+    the AN leg or delay the snapshot upload beyond the cap."""
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=env, start_new_session=True)
+    except Exception as e:  # noqa: BLE001
+        return None, "", "", "%s:%s" % (type(e).__name__, str(e)[:80])
+    try:
+        out, err_out = proc.communicate(timeout=max(1.0, timeout_secs))
+        return proc.returncode, out or "", err_out or "", None
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            out, err_out = proc.communicate(timeout=2)
+        except Exception:  # noqa: BLE001
+            out, err_out = "", ""
+        return None, out or "", err_out or "", "timeout"
+
+
+def an_render_build_id(timeout_secs=AN_FALLBACK_TOTAL_TIMEOUT_SECS):
+    """Recover the current AN buildId via one ordinary browser load.
+
+    Only called after the JSON endpoint returns 404 (rotated
+    buildId). Installs playwright-core into a temp dir (pinned
+    version, no browser download; system Chrome is used), then runs
+    tools/an_render_build_id.cjs which waits for #__NEXT_DATA__
+    (not networkidle) under a hard deadline. Total install+render
+    is capped at timeout_secs. Returns (build_id_or_None, info);
+    never raises. The recovered buildId is used only within this
+    run -- the collector makes zero git writes, so nothing is
+    written back to the repo."""
+    started = time.monotonic()
+    info = {"used": True, "ok": False, "err": None,
+            "install_ms": None, "render_ms": None,
+            "initial_status": None, "final_path": None,
+            "duration_ms": None}
+    try:
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "an_render_build_id.cjs")
+        if not os.path.exists(script):
+            info["err"] = "fallback_script_missing"
+            return None, info
+        if not shutil.which("node") or not shutil.which("npm"):
+            info["err"] = "fallback_node_or_npm_missing"
+            return None, info
+        with tempfile.TemporaryDirectory(prefix="an-fallback-") as tmp:
+            # Install budget: at most AN_FALLBACK_INSTALL_TIMEOUT_SECS,
+            # always leaving at least 10s for the render itself.
+            remaining = timeout_secs - (time.monotonic() - started)
+            install_budget = min(AN_FALLBACK_INSTALL_TIMEOUT_SECS,
+                                 remaining - 12)
+            if install_budget < 5:
+                info["err"] = "fallback_no_time_budget"
+                return None, info
+            env = dict(os.environ)
+            env["npm_config_cache"] = os.path.join(tmp, "npm-cache")
+            env["CI"] = "true"
+            t0 = time.monotonic()
+            rc, _out, err_out, err = _run_bounded(
+                ["npm", "install", "--prefix", tmp, "--no-save",
+                 "--ignore-scripts", "--no-audit", "--no-fund",
+                 "playwright-core@%s" % AN_PLAYWRIGHT_CORE_VERSION],
+                install_budget, env=env)
+            info["install_ms"] = round((time.monotonic() - t0) * 1000)
+            if err or rc != 0:
+                info["err"] = "fallback_install_%s" % (
+                    err or ("rc_%s" % rc))
+                return None, info
+            remaining = timeout_secs - (time.monotonic() - started)
+            if remaining < 5:
+                info["err"] = "fallback_no_time_budget"
+                return None, info
+            render_budget = min(AN_FALLBACK_RENDER_TIMEOUT_SECS,
+                                remaining - 2)
+            env["NODE_PATH"] = os.path.join(tmp, "node_modules")
+            t0 = time.monotonic()
+            rc, out, err_out, err = _run_bounded(
+                ["node", script, AN_PAGE_URL,
+                 str(int(max(5.0, render_budget - 2) * 1000))],
+                render_budget, env=env)
+            info["render_ms"] = round((time.monotonic() - t0) * 1000)
+            result = None
+            for line in reversed((out or "").strip().splitlines()):
+                try:
+                    result = json.loads(line)
+                    break
+                except Exception:  # noqa: BLE001
+                    continue
+            if not isinstance(result, dict):
+                info["err"] = "fallback_render_%s" % (
+                    err or ("rc_%s_no_json" % rc))
+                return None, info
+            info["initial_status"] = result.get("initial_status")
+            info["final_path"] = result.get("final_path")
+            build_id = result.get("build_id")
+            if not result.get("ok") or not isinstance(build_id, str) or \
+                    not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", build_id):
+                info["err"] = "fallback_%s" % (
+                    result.get("error") or "build_id_missing_or_bad")
+                return None, info
+            info["ok"] = True
+            return build_id, info
+    except Exception as e:  # noqa: BLE001 -- isolation: never propagate
+        info["err"] = "fallback_exception:%s" % str(e)[:80]
+        return None, info
+    finally:
+        info["duration_ms"] = round((time.monotonic() - started) * 1000)
+
+
+def an_splits_leg(repo_dir, window, now_utc, now_bj,
+                  fallback_enabled=True, fetch_fn=None,
+                  render_fn=None, sleep_fn=None, clock_fn=None):
+    """AN book-15 splits ticks for window games, with bounded recovery.
 
     Returns (ticks_by_gid, leg_info, alarms). FAILURE ISOLATION: this
-    function never raises; every failure path returns empty ticks with
-    leg_info["err"] set, so the other four legs and the artifact
-    upload proceed untouched. Exactly ONE HTTP request, no retries:
-    a 403/429/404 stops the leg for this run (never retry around a
-    block). Matching mirrors the production collector: (away, home)
-    pair plus AN start_time within 3h of tipoff; if two AN games
-    match one window game the game is dropped with an alarm
-    (ambiguous = unsafe), and an AN game matching no window game is
-    ignored. Ticks carry the production splits_dense schema plus
-    away/home (for the merge-side gate; stripped at merge)."""
+    function never raises; every failure path returns whatever ticks
+    were safely collected (possibly none) with leg_info describing
+    each attempt, so the other four legs and the artifact upload
+    proceed untouched. The caller runs this leg after the other legs
+    are fetched, so even its bounded delays cannot delay them.
+
+    Request budget per run (hard cap): at most AN_MAX_JSON_REQUESTS
+    (3) JSON GETs and at most one browser page render. Recovery
+    paths, each at most once:
+    - Slate-mismatch retry: only after HTTP 200 with an expected
+      window game (tipoff within 18h) missing -- AN nodes disagree
+      during slate rollover (2026-12-11 20:31 stale 13-game slate,
+      20:33 correct 1-game slate). Wait AN_SLATE_RETRY_DELAY_SECS
+      (45s: long enough for node propagation, negligible against
+      the 10-min backup cadence), fetch once more, union the ticks
+      (later attempt wins per game; every tick is independently
+      team/start validated).
+    - Browser-render fallback: only after HTTP 404 (rotated
+      buildId). One ordinary Playwright+system-Chrome page load
+      recovers the fresh buildId, then one JSON fetch. Render is
+      capped at AN_FALLBACK_TOTAL_TIMEOUT_SECS (45s incl. install)
+      inside the workflow's 8-min limit.
+    403/429 stop the leg immediately on whichever attempt they hit;
+    no path retries around a block. Other HTTP/network/parse
+    failures also stop (only the two paths above recover).
+    Ticks carry the production splits_dense schema plus away/home
+    (for the merge-side gate; stripped at merge)."""
+    fetch_fn = fetch_fn or _an_fetch_json
+    render_fn = render_fn or an_render_build_id
+    sleep_fn = sleep_fn or time.sleep
+    clock_fn = clock_fn or (lambda: datetime.now(timezone.utc))
     info = {"games_ok": 0, "err": None, "build_id_age_min": None,
-            "an_games_total": None, "dropped": []}
+            "an_games_total": None, "dropped": [], "an_pairs": [],
+            "attempts": [], "json_requests": 0, "page_renders": 0,
+            "slate_retry_used": False,
+            "slate_retry_delay_sec": AN_SLATE_RETRY_DELAY_SECS,
+            "fallback": {"used": False, "ok": False, "err": None}}
     alarms = []
+    results = []
+    terminal_err = None
     try:
         override = os.environ.get("BACKUP_AN_BUILD_ID_OVERRIDE") or ""
         if override:
-            # test-only (workflow_dispatch input): bogus-buildId
-            # failure-isolation proof. Cron runs never set this.
+            # test-only (workflow_dispatch input): bogus buildId
+            # exercises the 404 -> render-fallback path. Cron runs
+            # never set this.
             build_id = override
+            build_id_source = "override"
             info["build_id_age_min"] = 0.0
             info["build_id_override"] = True
         else:
@@ -734,79 +1016,112 @@ def an_splits_leg(repo_dir, window, now_utc, now_bj):
             if age_h > AN_BUILD_ID_MAX_AGE_HOURS:
                 info["err"] = "build_id_too_old_%.1fh" % age_h
                 return {}, info, alarms
-        # ONE request, hard timeout, no retry.
-        req = urllib.request.Request(
-            AN_JSON_TMPL % build_id,
-            headers=dict(UA, Referer=AN_REFERER))
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                body = resp.read().decode("utf-8", errors="ignore")
-                status = resp.status
-        except urllib.error.HTTPError as e:
-            info["err"] = "http_%d" % e.code
-            return {}, info, alarms
-        except Exception as e:  # noqa: BLE001
-            info["err"] = "%s:%s" % (type(e).__name__, str(e)[:80])
-            return {}, info, alarms
-        if status != 200:
-            info["err"] = "http_%s" % status
-            return {}, info, alarms
-        try:
-            payload = json.loads(body)
-            an_games = payload["pageProps"]["scoreboardResponse"]["games"]
-            if not isinstance(an_games, list):
-                raise ValueError("games_not_a_list")
-        except Exception as e:  # noqa: BLE001
-            info["err"] = "json_parse:%s" % str(e)[:80]
-            return {}, info, alarms
-        info["an_games_total"] = len(an_games)
-        candidates = {}
-        for g in an_games:
-            if not isinstance(g, dict):
+            build_id_source = "repo"
+
+        fallback_used = False
+        slate_retry_used = False
+        attempt_kind = "json_initial"
+        while info["json_requests"] < AN_MAX_JSON_REQUESTS:
+            resp = fetch_fn(build_id)
+            info["json_requests"] += 1
+            attempt_utc = clock_fn()
+            attempt_bj = attempt_utc.astimezone(BJ)
+            attempt = {"n": info["json_requests"], "kind": attempt_kind,
+                       "build_id_source": build_id_source,
+                       "status": resp.get("status"),
+                       "err": resp.get("err"),
+                       "an_games_total": None, "an_pairs": [],
+                       "matched": [], "missing": [],
+                       "missing_retry": []}
+            info["attempts"].append(attempt)
+
+            if resp.get("status") == 404 and not fallback_used:
+                # Rotated buildId: the ONLY path into the browser
+                # render fallback.
+                fallback_used = True
+                if not fallback_enabled or \
+                        os.environ.get("BACKUP_AN_FALLBACK_DISABLED") == "true":
+                    info["fallback"] = {"used": False, "ok": False,
+                                        "err": "fallback_disabled"}
+                    terminal_err = "http_404_fallback_disabled"
+                    break
+                info["page_renders"] += 1
+                new_build_id, fb_info = render_fn()
+                info["fallback"] = fb_info
+                if not new_build_id:
+                    terminal_err = "http_404_%s" % (
+                        fb_info.get("err") or "fallback_failed")
+                    break
+                info["fallback"]["same_as_failed"] = (
+                    new_build_id == build_id)
+                build_id = new_build_id
+                build_id_source = "render"
+                attempt_kind = "json_after_render"
                 continue
-            pg, perr = an_parse_game_markets(g)
-            if pg is None:
-                info["dropped"].append("an_parse:%s" % perr)
+
+            if resp.get("status") != 200 or resp.get("payload") is None:
+                # 403/429 (block), other HTTP, network, parse: stop.
+                # No retry around a block, ever.
+                err = resp.get("err") or "http_%s" % resp.get("status")
+                if attempt_kind == "json_after_render":
+                    terminal_err = "%s_after_render" % err
+                elif attempt_kind == "json_slate_retry":
+                    terminal_err = "slate_retry_%s" % err
+                else:
+                    terminal_err = err
+                break
+
+            result = _an_evaluate_payload(
+                resp["payload"], window, attempt_utc, attempt_bj)
+            results.append(result)
+            attempt["an_games_total"] = result["an_games_total"]
+            attempt["an_pairs"] = result["an_pairs"]
+            attempt["matched"] = sorted(result["ticks"])
+            attempt["missing"] = result["missing"]
+            attempt["missing_retry"] = result["missing_retry"]
+            info["an_games_total"] = result["an_games_total"]
+            info["an_pairs"] = result["an_pairs"]
+
+            # Union so far: a retry is only needed for games still
+            # missing after every successful attempt.
+            have = set()
+            for r in results:
+                have.update(r["ticks"])
+            still_missing_retry = [
+                gid for gid in result["missing_retry"] if gid not in have]
+            if still_missing_retry and not slate_retry_used and \
+                    info["json_requests"] < AN_MAX_JSON_REQUESTS:
+                slate_retry_used = True
+                info["slate_retry_used"] = True
+                sleep_fn(AN_SLATE_RETRY_DELAY_SECS)
+                attempt_kind = "json_slate_retry"
                 continue
-            candidates.setdefault((pg["away"], pg["home"]), []).append(pg)
-        # Diagnostic: which slate did AN serve this requester? (Slate
-        # choice is server-side and differed runner-vs-VM on
-        # 2026-12-11: runner got 13 games, VM got 1.) Recorded so a
-        # not_in_an drop is explainable from the snapshot alone.
-        info["an_pairs"] = sorted("%s-%s" % p for p in candidates)
+            break
+
+        # Union ticks across successful attempts; later attempt wins
+        # per game (fresher). Alarms/drops reflect the final union.
         ticks = {}
-        for g in window:
-            gid = g["game_id"]
-            tip_utc = g["tipoff_bj"].astimezone(timezone.utc)
-            mins = (g["tipoff_bj"] - now_bj).total_seconds() / 60.0
-            if mins <= 0:
-                continue  # never collect in-play splits
-            matches = [pg for pg in candidates.get((g["away"], g["home"]), [])
-                       if abs((pg["start_utc"] - tip_utc).total_seconds())
-                       <= 3 * 3600]
-            if not matches:
-                info["dropped"].append("not_in_an:%s" % gid)
+        ambiguous = set()
+        for r in results:
+            ticks.update(r["ticks"])
+            ambiguous.update(r["ambiguous"])
+        expected = [g["game_id"] for g in window
+                    if (g["tipoff_bj"] - now_bj).total_seconds() > 0]
+        dropped = []
+        if results:
+            dropped.extend(results[-1]["parse_dropped"])
+        for gid in expected:
+            if gid in ticks:
                 continue
-            if len(matches) > 1:
+            if gid in ambiguous:
                 alarms.append({"game_id": gid, "leg": "an_splits",
-                               "reason": "ambiguous_an_match:%d"
-                                         % len(matches)})
-                continue
-            best = matches[0]
-            ticks[gid] = {
-                "tick_id": "splits-%s-%s" % (
-                    gid, now_bj.strftime("%Y%m%dT%H%M%S")),
-                "observed_at": now_utc.isoformat(),
-                "observed_at_bj": now_bj.isoformat(),
-                "minutes_to_tipoff": round(mins, 1),
-                "interval_min": 10,
-                "source": "backup",
-                "an_game_id": best["an_game_id"],
-                "away": best["away"],
-                "home": best["home"],
-                "markets": best["markets"],
-            }
+                               "reason": "ambiguous_an_match"})
+            elif results:
+                dropped.append("not_in_an:%s" % gid)
+        info["dropped"] = dropped
         info["games_ok"] = len(ticks)
+        if not ticks and terminal_err:
+            info["err"] = terminal_err
         return ticks, info, alarms
     except Exception as e:  # noqa: BLE001 -- isolation: never propagate
         info["err"] = "leg_exception:%s" % str(e)[:100]
@@ -1086,15 +1401,29 @@ def main():
         gate_alarms.append({"game_id": gid, "leg": "espn",
                             "reason": "team_mismatch"})
 
-    # AN splits leg (2026-12-11): runs after the dense legs are
-    # fetched, before the total gate, so the gate validates its ticks
-    # too. Fully failure-isolated (an_splits_leg never raises); the
-    # leg-level switch backup_config.json "an_splits_enabled": false
-    # disables only this leg. The global kill switch already exited
+    # ProphetX is fetched before the AN leg so AN's bounded recovery
+    # delays (slate-retry wait, render fallback) can never delay any
+    # other leg's fetch; they can only delay the snapshot write by
+    # their hard caps.
+    px_ticks, px_info = prophetx_ticks(now_utc, now_bj)
+    px_ticks, px_alarms = gate_px_ticks(px_ticks, px_window_map)
+    gate_alarms += px_alarms
+    legs["prophetx"] = {"ticks": len(px_ticks), "err": px_info.get("err"),
+                        "tick_err": px_info.get("tick_err"),
+                        "gate_dropped": len(px_alarms)}
+
+    # AN splits leg (2026-12-11): runs after every other leg is
+    # fetched, before the total gate, so the gate validates its
+    # ticks too. Fully failure-isolated (an_splits_leg never
+    # raises); leg-level switch backup_config.json
+    # "an_splits_enabled": false disables only this leg, and
+    # "an_splits_fallback_enabled": false disables only the
+    # render fallback. The global kill switch already exited
     # above, before any fetch.
     if cfg.get("an_splits_enabled", True):
         an_ticks, an_info, an_alarms = an_splits_leg(
-            args.repo_dir, window, now_utc, now_bj)
+            args.repo_dir, window, now_utc, now_bj,
+            fallback_enabled=cfg.get("an_splits_fallback_enabled", True))
         legs["an_splits"] = an_info
         gate_alarms += an_alarms
         for gid, tick in an_ticks.items():
@@ -1104,13 +1433,6 @@ def main():
         legs["an_splits"] = {"games_ok": 0, "err": "leg_disabled_by_config"}
 
     gate_alarms += gate_dense_games(games_out, window_map)
-
-    px_ticks, px_info = prophetx_ticks(now_utc, now_bj)
-    px_ticks, px_alarms = gate_px_ticks(px_ticks, px_window_map)
-    gate_alarms += px_alarms
-    legs["prophetx"] = {"ticks": len(px_ticks), "err": px_info.get("err"),
-                        "tick_err": px_info.get("tick_err"),
-                        "gate_dropped": len(px_alarms)}
 
     snapshot = {
         "schema": "nba-backup-gap-snapshot/2",
