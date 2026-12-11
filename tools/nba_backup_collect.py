@@ -104,6 +104,7 @@ Exits 0 always (a leg failure is recorded in the summary, never a
 crash); a non-zero exit means the script itself crashed.
 """
 import argparse
+import gzip
 import json
 import os
 import re
@@ -172,9 +173,14 @@ def fetch_json(url, timeout=25, attempts=2):
     last = None
     for _ in range(attempts):
         try:
-            req = urllib.request.Request(url, headers=UA)
+            req = urllib.request.Request(
+                url, headers=dict(UA, **{"Accept-Encoding": "gzip"}))
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.loads(r.read().decode("utf-8")), None
+                raw = r.read()
+                enc = (r.headers.get("Content-Encoding") or "").lower()
+                if "gzip" in enc or raw[:2] == b"\x1f\x8b":
+                    raw = gzip.decompress(raw)
+                return json.loads(raw.decode("utf-8")), None
         except Exception as e:  # noqa: BLE001
             last = str(e)[:100]
             time.sleep(2)
@@ -741,13 +747,19 @@ def _an_fetch_json(build_id):
     The caller decides the bounded recovery paths: next published
     buildId only after HTTP 404, slate-mismatch retry only after
     HTTP 200, immediate stop on 403/429 or any other failure."""
+    # Accept-Encoding: gzip required (2026-12-11 22:42 observed): uncompressed identity JSON from CloudFront cache was truncated (580781 bytes, tail cut, parse fail at char 580768); gzip variant was complete (580786 bytes). Identity responses still parse.
     req = urllib.request.Request(
         AN_JSON_TMPL % build_id,
-        headers=dict(UA, Referer=AN_REFERER))
+        headers=dict(UA, Referer=AN_REFERER,
+                     **{"Accept-Encoding": "gzip"}))
     try:
         with urllib.request.urlopen(
                 req, timeout=AN_JSON_TIMEOUT_SECS) as resp:
-            body = resp.read().decode("utf-8", errors="ignore")
+            raw = resp.read()
+            enc = (resp.headers.get("Content-Encoding") or "").lower()
+            if "gzip" in enc or raw[:2] == b"\x1f\x8b":
+                raw = gzip.decompress(raw)
+            body = raw.decode("utf-8", errors="ignore")
             status = resp.status
     except urllib.error.HTTPError as e:
         return {"status": e.code, "payload": None,
