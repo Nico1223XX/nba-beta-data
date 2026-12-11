@@ -32,26 +32,26 @@ name: NBA backup collector (gap data via artifacts only)
 #   2026-12-11 re-confirmed DKNet stays out): odds + company line +
 #   AN splits only.
 # - AN splits leg (2026-12-11): AN webpage is robot-challenged from
-#   runner IPs, but the Next.js JSON endpoint answers when given the
-#   current buildId, which the VM publishes to the repo as
-#   an_build_id.json every publish cycle. Bounded recovery (hard cap
-#   3 JSON GETs + 1 page render per run): slate-mismatch retry once
-#   after 45s on HTTP 200 with an expected game missing; browser
-#   render fallback only on HTTP 404 (rotated buildId), install+
-#   render capped 45s, system Chrome, no browser download. 403/429
-#   stop the leg; no retries around blocks. Failure-isolated: the
-#   leg runs after the other legs are fetched and never drops them
-#   or the artifact upload. Leg switches in backup_config.json:
-#   "an_splits_enabled": false (whole leg),
-#   "an_splits_fallback_enabled": false (render fallback only).
+#   runner IPs, but the Next.js JSON endpoint answers when given a
+#   live buildId. The VM publishes its last 3 distinct buildIds to
+#   the repo as an_build_id.json every publish cycle; the leg tries
+#   them newest-first, falling through to an older buildId ONLY on
+#   HTTP 404 (old mainline buildIds stay valid >=2 days after
+#   rotation). No browser anywhere (Nico 2026-12-11 21:10).
+#   Bounded recovery (hard cap 4 JSON GETs per run = at most 3
+#   buildId attempts + at most one slate-mismatch retry after 45s
+#   on HTTP 200 with an expected game missing). 403/429 stop the
+#   leg immediately and never fall through to the next buildId;
+#   no retries around blocks. Failure-isolated: the leg runs after
+#   the other legs are fetched and never drops them or the
+#   artifact upload. Leg switch in backup_config.json:
+#   "an_splits_enabled": false (whole leg).
 # - workflow_dispatch "force_collect" is test-only: it forces one
 #   collection run regardless of freshness. Cron runs never force.
-# - workflow_dispatch "an_build_id_override" is test-only: forces a
-#   (bogus) buildId to exercise the 404 render-fallback path. Cron
-#   runs never set it.
-# - workflow_dispatch "an_fallback_disabled" is test-only: with a
-#   bogus buildId it proves graceful degradation when the render
-#   fallback is off. Cron runs never set it.
+# - workflow_dispatch "an_build_id_override" is test-only: a
+#   comma-separated buildId list replacing the published list
+#   (e.g. bogus,valid exercises the 404 -> next-buildId recovery;
+#   all-bogus proves graceful skip). Cron runs never set it.
 on:
   schedule:
     - cron: '3,13,23,33,43,53 * * * *'
@@ -63,15 +63,10 @@ on:
         default: false
         type: boolean
       an_build_id_override:
-        description: 'Override AN buildId (test only; bogus value exercises 404 render fallback)'
+        description: 'Override AN buildId list, comma-separated (test only; bogus,valid exercises 404 recovery)'
         required: false
         default: ''
         type: string
-      an_fallback_disabled:
-        description: 'Disable AN render fallback (test only; proves graceful degradation)'
-        required: false
-        default: false
-        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -92,7 +87,6 @@ jobs:
         env:
           BACKUP_FORCE_COLLECT: ${{ inputs.force_collect }}
           BACKUP_AN_BUILD_ID_OVERRIDE: ${{ inputs.an_build_id_override }}
-          BACKUP_AN_FALLBACK_DISABLED: ${{ inputs.an_fallback_disabled }}
         run: |
           # collector exits 0 on leg failures (verdict is in the summary);
           # a non-zero exit means a real crash and fails this step loudly.

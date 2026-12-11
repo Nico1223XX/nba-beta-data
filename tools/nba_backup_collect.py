@@ -26,28 +26,36 @@ RISK CONTROLS (Nico, 2026-11-19 -- maximum risk avoidance):
 - AN splits leg (2026-12-11, Nico approved): AN webpage plain-HTTP
   from runner IPs gets a robot challenge, but the Next.js JSON
   endpoint (_next/data/<buildId>/nba/public-betting.json) answers
-  runner IPs normally when given the current buildId (probe run
-  48773262090). The VM publishes its current buildId to the repo
-  (an_build_id.json, refreshed every publish cycle); this leg reads
-  it and parses book 15 (Consensus, the production splits_dense口径)
-  with the same validation as the production splits collector.
-  Bounded recovery for the two residual risks (Nico 2026-12-11
-  20:49, eliminate both): hard cap 3 JSON GETs + 1 page render per
-  run. (1) Slate-mismatch retry: HTTP 200 but an expected game
-  (tipoff <=18h) missing -> one more JSON fetch after 45s, ticks
-  unioned. (2) Render fallback: HTTP 404 only (rotated buildId) ->
-  one ordinary Playwright+system-Chrome page load (install+render
-  capped 45s) recovers the fresh buildId, then one JSON fetch.
-  403/429 stop the leg immediately; no path retries around a block.
+  runner IPs normally when given a live buildId (probe run
+  48773262090). The VM publishes its last 3 distinct buildIds to
+  the repo (an_build_id.json, refreshed every publish cycle); this
+  leg tries them newest-first and parses book 15 (Consensus, the
+  production splits_dense口径) with the same validation as the
+  production splits collector. No browser anywhere in this leg
+  (Nico 2026-12-11 21:10: automatic like the local hooks, no
+  browser self-rescue; the render fallback shipped earlier that
+  evening was removed the same night).
+  Bounded recovery, hard cap 4 JSON GETs per run, zero renders:
+  at most 3 buildId attempts (next older buildId ONLY on HTTP
+  404 -- a rotated buildId; old mainline buildIds stay valid
+  >=2 days after replacement, observed 2026-12-11, while the
+  longest VM absence is ~2h, extreme 5h, so the published list
+  covers rotation-during-outage without any browser) plus at
+  most one slate-mismatch retry (HTTP 200 but an expected game,
+  tipoff <=18h, missing -> one more fetch of the same buildId
+  after 45s, ticks unioned). 403/429 stop the leg immediately on
+  whichever attempt they hit; no path retries around a block,
+  and a block never falls through to the next buildId. If every
+  published buildId 404s (e.g. AN starts killing old buildIds on
+  deploy), the leg skips gracefully and the other legs proceed.
   FAILURE ISOLATION: the leg runs after the other legs are fetched
   and never raises; any failure records legs.an_splits attempts/err
   and never drops the other four legs or the artifact upload.
-  Leg-level switches: backup_config.json "an_splits_enabled": false
-  disables only this leg; "an_splits_fallback_enabled": false
-  disables only the render fallback; the global "enabled" kill
-  switch still disables everything before any fetch. Shadow-first
-  like the rest: ticks merge into the shadow store, production
-  only via the verified backfill discipline.
+  Leg-level switch: backup_config.json "an_splits_enabled": false
+  disables only this leg; the global "enabled" kill switch still
+  disables everything before any fetch. Shadow-first like the
+  rest: ticks merge into the shadow store, production only via
+  the verified backfill discipline.
 - Exchange cash (Kalshi/Polymarket perteam_state) is NOT collected:
   the production collectors walk trade history back to already-seen
   trades on recovery, so the cash leg self-heals without backup.
@@ -91,11 +99,7 @@ import argparse
 import json
 import os
 import re
-import shutil
-import signal
-import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 import urllib.error
@@ -130,27 +134,30 @@ AN_MARKETS = ("spread", "total", "moneyline")
 # AN abbr -> library abbr (same map as production splits collector).
 AN_ABBR_MAP = {"NY": "NYK", "SA": "SAS", "NO": "NOP", "GS": "GSW",
                "WSH": "WAS", "BK": "BKN", "PHO": "PHX", "UTAH": "UTA"}
-# buildId older than this is not even tried. The fetched_at stamp ages
-# while the VM is dead (exactly when the backup matters), so the bound
-# must cover a long outage; a rotated buildId 404s gracefully anyway.
-# 72h stops futile requests from a clearly-dead state file while
-# covering a weekend-long absence.
-AN_BUILD_ID_MAX_AGE_HOURS = 72
-AN_PAGE_URL = AN_REFERER
-# Bounded AN recovery (2026-12-11, Nico: eliminate both residual
-# risks). Hard request cap per run: 3 JSON GETs + 1 page render.
-# - Slate-mismatch retry: one extra JSON fetch after 45s, only on
-#   HTTP 200 with an expected game (tipoff <=18h) missing.
-# - Render fallback: only on HTTP 404 (rotated buildId); install +
-#   render capped at 45s total, well inside the 8-min workflow cap.
+# buildId staleness bound (hours). An entry is skipped when its age
+# basis exceeds this: the newest entry is gated on the file's
+# fetched_at_bj (refreshed every <=30 min while the VM lives, so it
+# ages only during the outage itself -- longest observed ~2h,
+# extreme 5h), older entries on their first_seen_bj (rotation is
+# ~1/day, so a 3-entry list spans ~3 days of first-seen ages; old
+# mainline buildIds were still valid >=2 days after replacement,
+# observed 2026-12-11). 120h covers list span + outage with margin
+# while still stopping futile requests from a weeks-old frozen
+# state file. A skipped-or-dead entry costs at most one 404.
+AN_BUILD_ID_MAX_AGE_HOURS = 120
+# Bounded AN recovery, no browser (Nico 2026-12-11 21:10). Hard
+# request cap per run: 4 JSON GETs, zero page renders =
+# at most AN_MAX_BUILD_ID_ATTEMPTS (3) buildId attempts (next older
+# buildId only on HTTP 404) + at most one slate-mismatch retry
+# (HTTP 200 with an expected game, tipoff <=18h, missing; one extra
+# fetch of the same buildId after 45s). 403/429 stop the leg
+# immediately and never fall through to the next buildId.
 AN_JSON_TIMEOUT_SECS = 15
-AN_MAX_JSON_REQUESTS = 3
+AN_MAX_BUILD_ID_ATTEMPTS = 3
+AN_MAX_JSON_REQUESTS = 4
 AN_SLATE_RETRY_DELAY_SECS = 45
 AN_SLATE_RETRY_HORIZON_HOURS = 18
-AN_FALLBACK_TOTAL_TIMEOUT_SECS = 45
-AN_FALLBACK_INSTALL_TIMEOUT_SECS = 20
-AN_FALLBACK_RENDER_TIMEOUT_SECS = 25
-AN_PLAYWRIGHT_CORE_VERSION = "1.66.0"
+AN_BUILD_ID_RE = re.compile(r"[A-Za-z0-9_-]{8,128}")
 
 
 def fetch_json(url, timeout=25, attempts=2):
@@ -723,9 +730,9 @@ def _an_fetch_json(build_id):
     """One AN JSON request. Returns {status, payload, err}.
 
     Exactly one HTTP request, hard timeout, no retry at this layer.
-    The caller decides the bounded recovery paths: slate-mismatch
-    retry only after HTTP 200, browser-render fallback only after
-    HTTP 404, immediate stop on 403/429 or any other failure."""
+    The caller decides the bounded recovery paths: next published
+    buildId only after HTTP 404, slate-mismatch retry only after
+    HTTP 200, immediate stop on 403/429 or any other failure."""
     req = urllib.request.Request(
         AN_JSON_TMPL % build_id,
         headers=dict(UA, Referer=AN_REFERER))
@@ -826,127 +833,102 @@ def _an_evaluate_payload(payload, window, attempt_utc, attempt_bj):
     }
 
 
-def _run_bounded(cmd, timeout_secs, env=None):
-    """Run a subprocess in its own process group with a hard timeout.
+def _an_load_build_ids(repo_dir, now_bj):
+    """Load the published buildId list, newest first.
 
-    Returns (returncode_or_None, stdout, stderr, err). On timeout the
-    whole process group is killed so a hung npm/Chrome cannot outlive
-    the AN leg or delay the snapshot upload beyond the cap."""
+    Returns (entries, err, meta). entries is a list of
+    {"build_id", "source", "age_min"} already staleness-filtered,
+    deduped and capped at AN_MAX_BUILD_ID_ATTEMPTS; err is set only
+    when no entry is usable. Accepts both file formats:
+    - list format: {"build_ids": [{"build_id", "first_seen_bj"}...],
+      "build_id", "fetched_at_bj"} (current)
+    - single format: {"build_id", "fetched_at_bj"} (pre-2026-12-11
+      evening; kept readable so collector/hook deploy order never
+      matters)
+    Staleness: the newest entry is gated on the file fetched_at_bj
+    age (fresh while the VM lives, ages only during the outage);
+    older entries on their first_seen_bj age. Entries past
+    AN_BUILD_ID_MAX_AGE_HOURS, malformed entries, and duplicates
+    are skipped and counted in meta, never fatal by themselves.
+    Test override: env BACKUP_AN_BUILD_ID_OVERRIDE is a
+    comma-separated buildId list (workflow_dispatch only; cron
+    never sets it) bypassing the file and staleness so the
+    404 -> next-buildId path can be exercised on the runner."""
+    meta = {"build_id_age_min": None, "build_ids_available": 0,
+            "build_ids_skipped_stale": 0, "build_id_override": False}
+    override = os.environ.get("BACKUP_AN_BUILD_ID_OVERRIDE") or ""
+    if override:
+        meta["build_id_override"] = True
+        entries = []
+        for part in override.split(","):
+            bid = part.strip()
+            if bid and AN_BUILD_ID_RE.fullmatch(bid) and \
+                    bid not in [e["build_id"] for e in entries]:
+                entries.append({"build_id": bid, "source": "override",
+                                "age_min": 0.0})
+        entries = entries[:AN_MAX_BUILD_ID_ATTEMPTS]
+        meta["build_ids_available"] = len(entries)
+        meta["build_id_age_min"] = 0.0
+        if not entries:
+            return [], "build_id_override_empty", meta
+        return entries, None, meta
     try:
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, env=env, start_new_session=True)
-    except Exception as e:  # noqa: BLE001
-        return None, "", "", "%s:%s" % (type(e).__name__, str(e)[:80])
+        with open(os.path.join(repo_dir, "an_build_id.json")) as f:
+            state = json.load(f)
+        if not isinstance(state, dict):
+            raise ValueError("state_not_a_dict")
+    except Exception:  # noqa: BLE001
+        return [], "build_id_file_missing_or_bad", meta
+    fetched = None
     try:
-        out, err_out = proc.communicate(timeout=max(1.0, timeout_secs))
-        return proc.returncode, out or "", err_out or "", None
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            out, err_out = proc.communicate(timeout=2)
-        except Exception:  # noqa: BLE001
-            out, err_out = "", ""
-        return None, out or "", err_out or "", "timeout"
-
-
-def an_render_build_id(timeout_secs=AN_FALLBACK_TOTAL_TIMEOUT_SECS):
-    """Recover the current AN buildId via one ordinary browser load.
-
-    Only called after the JSON endpoint returns 404 (rotated
-    buildId). Installs playwright-core into a temp dir (pinned
-    version, no browser download; system Chrome is used), then runs
-    tools/an_render_build_id.cjs which waits for #__NEXT_DATA__
-    (not networkidle) under a hard deadline. Total install+render
-    is capped at timeout_secs. Returns (build_id_or_None, info);
-    never raises. The recovered buildId is used only within this
-    run -- the collector makes zero git writes, so nothing is
-    written back to the repo."""
-    started = time.monotonic()
-    info = {"used": True, "ok": False, "err": None,
-            "install_ms": None, "render_ms": None,
-            "initial_status": None, "final_path": None,
-            "duration_ms": None}
-    try:
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                              "an_render_build_id.cjs")
-        if not os.path.exists(script):
-            info["err"] = "fallback_script_missing"
-            return None, info
-        if not shutil.which("node") or not shutil.which("npm"):
-            info["err"] = "fallback_node_or_npm_missing"
-            return None, info
-        with tempfile.TemporaryDirectory(prefix="an-fallback-") as tmp:
-            # Install budget: at most AN_FALLBACK_INSTALL_TIMEOUT_SECS,
-            # always leaving at least 10s for the render itself.
-            remaining = timeout_secs - (time.monotonic() - started)
-            install_budget = min(AN_FALLBACK_INSTALL_TIMEOUT_SECS,
-                                 remaining - 12)
-            if install_budget < 5:
-                info["err"] = "fallback_no_time_budget"
-                return None, info
-            env = dict(os.environ)
-            env["npm_config_cache"] = os.path.join(tmp, "npm-cache")
-            env["CI"] = "true"
-            t0 = time.monotonic()
-            rc, _out, err_out, err = _run_bounded(
-                ["npm", "install", "--prefix", tmp, "--no-save",
-                 "--ignore-scripts", "--no-audit", "--no-fund",
-                 "playwright-core@%s" % AN_PLAYWRIGHT_CORE_VERSION],
-                install_budget, env=env)
-            info["install_ms"] = round((time.monotonic() - t0) * 1000)
-            if err or rc != 0:
-                info["err"] = "fallback_install_%s" % (
-                    err or ("rc_%s" % rc))
-                return None, info
-            remaining = timeout_secs - (time.monotonic() - started)
-            if remaining < 5:
-                info["err"] = "fallback_no_time_budget"
-                return None, info
-            render_budget = min(AN_FALLBACK_RENDER_TIMEOUT_SECS,
-                                remaining - 2)
-            env["NODE_PATH"] = os.path.join(tmp, "node_modules")
-            t0 = time.monotonic()
-            rc, out, err_out, err = _run_bounded(
-                ["node", script, AN_PAGE_URL,
-                 str(int(max(5.0, render_budget - 2) * 1000))],
-                render_budget, env=env)
-            info["render_ms"] = round((time.monotonic() - t0) * 1000)
-            result = None
-            for line in reversed((out or "").strip().splitlines()):
-                try:
-                    result = json.loads(line)
-                    break
-                except Exception:  # noqa: BLE001
-                    continue
-            if not isinstance(result, dict):
-                info["err"] = "fallback_render_%s" % (
-                    err or ("rc_%s_no_json" % rc))
-                return None, info
-            info["initial_status"] = result.get("initial_status")
-            info["final_path"] = result.get("final_path")
-            build_id = result.get("build_id")
-            if not result.get("ok") or not isinstance(build_id, str) or \
-                    not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", build_id):
-                info["err"] = "fallback_%s" % (
-                    result.get("error") or "build_id_missing_or_bad")
-                return None, info
-            info["ok"] = True
-            return build_id, info
-    except Exception as e:  # noqa: BLE001 -- isolation: never propagate
-        info["err"] = "fallback_exception:%s" % str(e)[:80]
-        return None, info
-    finally:
-        info["duration_ms"] = round((time.monotonic() - started) * 1000)
+        fetched = datetime.fromisoformat(state.get("fetched_at_bj"))
+    except Exception:  # noqa: BLE001
+        fetched = None
+    raw = state.get("build_ids")
+    if not isinstance(raw, list) or not raw:
+        # single format (or malformed list): synthesize one entry
+        raw = [{"build_id": state.get("build_id"),
+                "first_seen_bj": state.get("fetched_at_bj")}]
+    entries = []
+    seen = set()
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        bid = item.get("build_id")
+        if not isinstance(bid, str) or not AN_BUILD_ID_RE.fullmatch(bid):
+            continue
+        if bid in seen:
+            continue
+        seen.add(bid)
+        basis = fetched if i == 0 and fetched is not None else None
+        if basis is None:
+            try:
+                basis = datetime.fromisoformat(item.get("first_seen_bj"))
+            except Exception:  # noqa: BLE001
+                basis = None
+        if basis is None:
+            meta["build_ids_skipped_stale"] += 1
+            continue
+        age_h = (now_bj - basis).total_seconds() / 3600.0
+        if age_h > AN_BUILD_ID_MAX_AGE_HOURS:
+            meta["build_ids_skipped_stale"] += 1
+            continue
+        entries.append({"build_id": bid, "source": "repo",
+                        "age_min": round(age_h * 60.0, 1)})
+        if len(entries) >= AN_MAX_BUILD_ID_ATTEMPTS:
+            break
+    meta["build_ids_available"] = len(entries)
+    if entries:
+        meta["build_id_age_min"] = entries[0]["age_min"]
+        return entries, None, meta
+    if seen:
+        return [], "build_id_too_old_all_%dh" % AN_BUILD_ID_MAX_AGE_HOURS, meta
+    return [], "build_id_empty", meta
 
 
 def an_splits_leg(repo_dir, window, now_utc, now_bj,
-                  fallback_enabled=True, fetch_fn=None,
-                  render_fn=None, sleep_fn=None, clock_fn=None):
-    """AN book-15 splits ticks for window games, with bounded recovery.
+                  fetch_fn=None, sleep_fn=None, clock_fn=None):
+    """AN book-15 splits ticks for window games, bounded recovery.
 
     Returns (ticks_by_gid, leg_info, alarms). FAILURE ISOLATION: this
     function never raises; every failure path returns whatever ticks
@@ -955,148 +937,124 @@ def an_splits_leg(repo_dir, window, now_utc, now_bj,
     proceed untouched. The caller runs this leg after the other legs
     are fetched, so even its bounded delays cannot delay them.
 
+    No browser anywhere (Nico 2026-12-11 21:10). The VM publishes
+    its last 3 distinct buildIds; this leg tries them newest-first.
     Request budget per run (hard cap): at most AN_MAX_JSON_REQUESTS
-    (3) JSON GETs and at most one browser page render. Recovery
-    paths, each at most once:
+    (4) JSON GETs = at most AN_MAX_BUILD_ID_ATTEMPTS (3) buildId
+    attempts + at most one slate-mismatch retry.
+    - Next buildId: ONLY after HTTP 404 (rotated/dead buildId; old
+      mainline buildIds stay valid >=2 days, so an older published
+      entry normally still answers during an outage).
     - Slate-mismatch retry: only after HTTP 200 with an expected
       window game (tipoff within 18h) missing -- AN nodes disagree
       during slate rollover (2026-12-11 20:31 stale 13-game slate,
       20:33 correct 1-game slate). Wait AN_SLATE_RETRY_DELAY_SECS
       (45s: long enough for node propagation, negligible against
-      the 10-min backup cadence), fetch once more, union the ticks
-      (later attempt wins per game; every tick is independently
-      team/start validated).
-    - Browser-render fallback: only after HTTP 404 (rotated
-      buildId). One ordinary Playwright+system-Chrome page load
-      recovers the fresh buildId, then one JSON fetch. Render is
-      capped at AN_FALLBACK_TOTAL_TIMEOUT_SECS (45s incl. install)
-      inside the workflow's 8-min limit.
-    403/429 stop the leg immediately on whichever attempt they hit;
-    no path retries around a block. Other HTTP/network/parse
-    failures also stop (only the two paths above recover).
+      the 10-min backup cadence), fetch the same buildId once more,
+      union the ticks (later attempt wins per game; every tick is
+      independently team/start validated). If that retry 404s
+      (buildId rotated mid-run), fall through to the next buildId
+      within the same cap; the slate retry itself is spent.
+    403/429 stop the leg immediately on whichever attempt they hit
+    and never fall through to the next buildId; no path retries
+    around a block. Other HTTP/network/parse failures also stop.
+    If every published buildId 404s the leg skips gracefully
+    (err=http_404_all_build_ids) -- the known boundary if AN ever
+    starts killing old buildIds on deploy.
     Ticks carry the production splits_dense schema plus away/home
     (for the merge-side gate; stripped at merge)."""
     fetch_fn = fetch_fn or _an_fetch_json
-    render_fn = render_fn or an_render_build_id
     sleep_fn = sleep_fn or time.sleep
     clock_fn = clock_fn or (lambda: datetime.now(timezone.utc))
     info = {"games_ok": 0, "err": None, "build_id_age_min": None,
+            "build_ids_available": 0, "build_ids_skipped_stale": 0,
+            "build_ids_tried": 0, "build_id_used_index": None,
             "an_games_total": None, "dropped": [], "an_pairs": [],
-            "attempts": [], "json_requests": 0, "page_renders": 0,
+            "attempts": [], "json_requests": 0,
             "slate_retry_used": False,
-            "slate_retry_delay_sec": AN_SLATE_RETRY_DELAY_SECS,
-            "fallback": {"used": False, "ok": False, "err": None}}
+            "slate_retry_delay_sec": AN_SLATE_RETRY_DELAY_SECS}
     alarms = []
     results = []
     terminal_err = None
     try:
-        override = os.environ.get("BACKUP_AN_BUILD_ID_OVERRIDE") or ""
-        if override:
-            # test-only (workflow_dispatch input): bogus buildId
-            # exercises the 404 -> render-fallback path. Cron runs
-            # never set this.
-            build_id = override
-            build_id_source = "override"
-            info["build_id_age_min"] = 0.0
-            info["build_id_override"] = True
-        else:
-            try:
-                with open(os.path.join(repo_dir, "an_build_id.json")) as f:
-                    state = json.load(f)
-                build_id = state.get("build_id")
-                fetched = datetime.fromisoformat(state.get("fetched_at_bj"))
-            except Exception:  # noqa: BLE001
-                info["err"] = "build_id_file_missing_or_bad"
-                return {}, info, alarms
-            if not build_id or not isinstance(build_id, str):
-                info["err"] = "build_id_empty"
-                return {}, info, alarms
-            age_h = (now_bj - fetched).total_seconds() / 3600.0
-            info["build_id_age_min"] = round(age_h * 60.0, 1)
-            if age_h > AN_BUILD_ID_MAX_AGE_HOURS:
-                info["err"] = "build_id_too_old_%.1fh" % age_h
-                return {}, info, alarms
-            build_id_source = "repo"
+        entries, load_err, meta = _an_load_build_ids(repo_dir, now_bj)
+        info.update(meta)
+        if load_err:
+            info["err"] = load_err
+            return {}, info, alarms
 
-        fallback_used = False
         slate_retry_used = False
-        attempt_kind = "json_initial"
-        while info["json_requests"] < AN_MAX_JSON_REQUESTS:
-            resp = fetch_fn(build_id)
-            info["json_requests"] += 1
-            attempt_utc = clock_fn()
-            attempt_bj = attempt_utc.astimezone(BJ)
-            attempt = {"n": info["json_requests"], "kind": attempt_kind,
-                       "build_id_source": build_id_source,
-                       "status": resp.get("status"),
-                       "err": resp.get("err"),
-                       "an_games_total": None, "an_pairs": [],
-                       "matched": [], "missing": [],
-                       "missing_retry": []}
-            info["attempts"].append(attempt)
-
-            if resp.get("status") == 404 and not fallback_used:
-                # Rotated buildId: the ONLY path into the browser
-                # render fallback.
-                fallback_used = True
-                if not fallback_enabled or \
-                        os.environ.get("BACKUP_AN_FALLBACK_DISABLED") == "true":
-                    info["fallback"] = {"used": False, "ok": False,
-                                        "err": "fallback_disabled"}
-                    terminal_err = "http_404_fallback_disabled"
-                    break
-                info["page_renders"] += 1
-                new_build_id, fb_info = render_fn()
-                info["fallback"] = fb_info
-                if not new_build_id:
-                    terminal_err = "http_404_%s" % (
-                        fb_info.get("err") or "fallback_failed")
-                    break
-                info["fallback"]["same_as_failed"] = (
-                    new_build_id == build_id)
-                build_id = new_build_id
-                build_id_source = "render"
-                attempt_kind = "json_after_render"
-                continue
-
-            if resp.get("status") != 200 or resp.get("payload") is None:
-                # 403/429 (block), other HTTP, network, parse: stop.
-                # No retry around a block, ever.
-                err = resp.get("err") or "http_%s" % resp.get("status")
-                if attempt_kind == "json_after_render":
-                    terminal_err = "%s_after_render" % err
-                elif attempt_kind == "json_slate_retry":
-                    terminal_err = "slate_retry_%s" % err
-                else:
-                    terminal_err = err
+        stop = False
+        for idx, entry in enumerate(entries):
+            if stop:
                 break
+            if info["json_requests"] >= AN_MAX_JSON_REQUESTS:
+                break
+            info["build_ids_tried"] = idx + 1
+            kind = "json_initial" if idx == 0 else "json_next_build_id"
+            # One buildId may be fetched twice: initial + the single
+            # slate-mismatch retry. The loop breaks out to the next
+            # buildId only on 404.
+            while True:
+                resp = fetch_fn(entry["build_id"])
+                info["json_requests"] += 1
+                attempt_utc = clock_fn()
+                attempt_bj = attempt_utc.astimezone(BJ)
+                attempt = {"n": info["json_requests"], "kind": kind,
+                           "build_id_index": idx,
+                           "build_id_source": entry["source"],
+                           "status": resp.get("status"),
+                           "err": resp.get("err"),
+                           "an_games_total": None, "an_pairs": [],
+                           "matched": [], "missing": [],
+                           "missing_retry": []}
+                info["attempts"].append(attempt)
 
-            result = _an_evaluate_payload(
-                resp["payload"], window, attempt_utc, attempt_bj)
-            results.append(result)
-            attempt["an_games_total"] = result["an_games_total"]
-            attempt["an_pairs"] = result["an_pairs"]
-            attempt["matched"] = sorted(result["ticks"])
-            attempt["missing"] = result["missing"]
-            attempt["missing_retry"] = result["missing_retry"]
-            info["an_games_total"] = result["an_games_total"]
-            info["an_pairs"] = result["an_pairs"]
+                if resp.get("status") == 404:
+                    # Dead/rotated buildId: the ONLY path to the
+                    # next published buildId.
+                    terminal_err = "http_404_all_build_ids"
+                    break
+                if resp.get("status") != 200 or \
+                        resp.get("payload") is None:
+                    # 403/429 (block), other HTTP, network, parse:
+                    # stop the leg. Never fall through to the next
+                    # buildId, never retry around a block.
+                    err = resp.get("err") or \
+                        "http_%s" % resp.get("status")
+                    terminal_err = ("slate_retry_%s" % err
+                                    if kind == "json_slate_retry"
+                                    else err)
+                    stop = True
+                    break
 
-            # Union so far: a retry is only needed for games still
-            # missing after every successful attempt.
-            have = set()
-            for r in results:
-                have.update(r["ticks"])
-            still_missing_retry = [
-                gid for gid in result["missing_retry"] if gid not in have]
-            if still_missing_retry and not slate_retry_used and \
-                    info["json_requests"] < AN_MAX_JSON_REQUESTS:
-                slate_retry_used = True
-                info["slate_retry_used"] = True
-                sleep_fn(AN_SLATE_RETRY_DELAY_SECS)
-                attempt_kind = "json_slate_retry"
-                continue
-            break
+                info["build_id_used_index"] = idx
+                result = _an_evaluate_payload(
+                    resp["payload"], window, attempt_utc, attempt_bj)
+                results.append(result)
+                attempt["an_games_total"] = result["an_games_total"]
+                attempt["an_pairs"] = result["an_pairs"]
+                attempt["matched"] = sorted(result["ticks"])
+                attempt["missing"] = result["missing"]
+                attempt["missing_retry"] = result["missing_retry"]
+                info["an_games_total"] = result["an_games_total"]
+                info["an_pairs"] = result["an_pairs"]
+
+                have = set()
+                for r in results:
+                    have.update(r["ticks"])
+                still_missing_retry = [
+                    gid for gid in result["missing_retry"]
+                    if gid not in have]
+                if still_missing_retry and not slate_retry_used and \
+                        info["json_requests"] < AN_MAX_JSON_REQUESTS:
+                    slate_retry_used = True
+                    info["slate_retry_used"] = True
+                    sleep_fn(AN_SLATE_RETRY_DELAY_SECS)
+                    kind = "json_slate_retry"
+                    continue
+                stop = True  # slate settled; no more buildIds
+                break
 
         # Union ticks across successful attempts; later attempt wins
         # per game (fresher). Alarms/drops reflect the final union.
@@ -1402,9 +1360,8 @@ def main():
                             "reason": "team_mismatch"})
 
     # ProphetX is fetched before the AN leg so AN's bounded recovery
-    # delays (slate-retry wait, render fallback) can never delay any
-    # other leg's fetch; they can only delay the snapshot write by
-    # their hard caps.
+    # delay (slate-retry wait) can never delay any other leg's
+    # fetch; it can only delay the snapshot write by its hard cap.
     px_ticks, px_info = prophetx_ticks(now_utc, now_bj)
     px_ticks, px_alarms = gate_px_ticks(px_ticks, px_window_map)
     gate_alarms += px_alarms
@@ -1416,14 +1373,13 @@ def main():
     # fetched, before the total gate, so the gate validates its
     # ticks too. Fully failure-isolated (an_splits_leg never
     # raises); leg-level switch backup_config.json
-    # "an_splits_enabled": false disables only this leg, and
-    # "an_splits_fallback_enabled": false disables only the
-    # render fallback. The global kill switch already exited
-    # above, before any fetch.
+    # "an_splits_enabled": false disables only this leg. The global
+    # kill switch already exited above, before any fetch. Unknown
+    # config keys (e.g. the removed an_splits_fallback_enabled) are
+    # ignored.
     if cfg.get("an_splits_enabled", True):
         an_ticks, an_info, an_alarms = an_splits_leg(
-            args.repo_dir, window, now_utc, now_bj,
-            fallback_enabled=cfg.get("an_splits_fallback_enabled", True))
+            args.repo_dir, window, now_utc, now_bj)
         legs["an_splits"] = an_info
         gate_alarms += an_alarms
         for gid, tick in an_ticks.items():
