@@ -1,24 +1,32 @@
 #!/usr/bin/env python3
 """NBA backup collector, v2 -- runs on the GitHub Actions runner.
 
-Runs on a 5-min cron. FIRST checks whether the local VM is alive by
-reading the checked-out beta_latest.json's generated_at_bj. If the board
-is fresher than stale_minutes (default 5, aligned with the liveness
-alarm), exits WITHOUT collecting. Only when the board is stale does it
-collect one snapshot of the 4 odds/company legs (ESPN, Kalshi,
-Polymarket, ProphetX) and write gap_snapshot.json for upload as a
-GitHub Actions artifact (retention 1 day). Collected DATA never enters
-git history; the workflow makes ZERO git writes.
+Dispatched every 1 min by the Apps Script trigger (GA cron every
+10 min is the second path). FIRST checks whether the local VM is
+alive by reading the checked-out beta_latest.json's
+generated_at_bj. If the board is fresher than stale_minutes
+(default 3), exits WITHOUT collecting. Only when the board is
+stale does it collect one snapshot of the 5 legs (ESPN, Kalshi,
+Polymarket, ProphetX, AN splits) and write gap_snapshot.json for
+upload as a GitHub Actions artifact (retention 1 day). Collected
+DATA never enters git history; the workflow makes ZERO git writes.
 
 RISK CONTROLS (Nico, 2026-11-19 -- maximum risk avoidance):
 - Kill switch: backup_config.json "enabled": false disables collection
   instantly (the collector exits with decision "disabled" before any
   fetch). The same flag disables the local merge job.
-- Conservative threshold: stale_minutes 5 (was 10; lowered 2026-12-05
-  after the 06:05 run skipped a 9-min-stale board and cost 26 min of
-  dense coverage). A transient push hiccup under 5 min must NOT
-  trigger a collection; a false collection is harmless (shadow-only,
-  deduped, never auto-written to production).
+- Fast threshold: stale_minutes 3 (was 10, then 5 on 2026-12-05;
+  lowered to 3 on 2026-12-11, Nico: "react faster, catch
+  quicker", overriding the 2026-12-05 keep-5 decision). Board
+  publishes every 2 min, so a single failed push while the VM is
+  alive makes board age ~4 min and WILL trigger an occasional
+  precautionary collection. Accepted trade-off: a false collection
+  is harmless (shadow-only, deduped on merge, never auto-written
+  to production; artifacts expire in 1 day). Measured 2026-12-08
+  to 12-11 publish gaps: 18 gaps in the (3,5] min band over 72h
+  (~6/day), each yielding at most ~1 precautionary artifact --
+  merge capacity is 4 artifacts/10 min, so no backlog risk.
+  Negative board age (board clock ahead) still collects.
 - NO DKNet leg: Playwright on the runner is unverified, so the
   DK Network splits leg stays DROPPED (Nico re-confirmed 2026-12-11:
   DKNet does not enter the backup). Never ship an unverified
@@ -1230,7 +1238,7 @@ def main():
             cfg = json.load(f)
     except Exception:  # noqa: BLE001
         cfg = {}
-    stale_min = float(cfg.get("stale_minutes", 5))
+    stale_min = float(cfg.get("stale_minutes", 3))
     forced = bool(args.force or cfg.get("force_collect")
                   or os.environ.get("BACKUP_FORCE_COLLECT") == "true")
     enabled = cfg.get("enabled", True)
@@ -1266,7 +1274,7 @@ def main():
         print(json.dumps(summary, ensure_ascii=False))
         return 0
 
-    # board is stale (or forced): collect one snapshot of the 4 legs
+    # board is stale (or forced): collect one snapshot of the 5 legs
     run_id = os.environ.get("GITHUB_RUN_ID") or ("local-%d" % int(time.time()))
     gap_start_bj = None
     try:
@@ -1326,7 +1334,7 @@ def main():
     # (away, home) decimals across games means one game's line was
     # copied into another (ESPN returned a misaligned odds object).
     # Drop the ESPN leg for every game sharing the duplicated value and
-    # record it; the next run (5 min later) re-collects. Dropping a leg
+    # record it; the next run (1 min later) re-collects. Dropping a leg
     # is safe; writing a wrong line is not.
     legs["espn"]["dup_dropped"] = drop_dup_espn_legs(games_out)
 
