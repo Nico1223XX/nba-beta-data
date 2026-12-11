@@ -19,12 +19,27 @@ RISK CONTROLS (Nico, 2026-11-19 -- maximum risk avoidance):
   dense coverage). A transient push hiccup under 5 min must NOT
   trigger a collection; a false collection is harmless (shadow-only,
   deduped, never auto-written to production).
-- NO DKNet leg in v1: Playwright on the runner is unverified, so the
-  DK Network splits leg is DROPPED. v1 ships odds + company line only
-  (ESPN/Kalshi/Polymarket/ProphetX). DKNet is a v2 candidate, re-added
-  only after the runner leg is proven. Never ship an unverified
-  splits leg.
-- AN is skipped (blocked from runner IPs); ESPN covers the company line.
+- NO DKNet leg: Playwright on the runner is unverified, so the
+  DK Network splits leg stays DROPPED (Nico re-confirmed 2026-12-11:
+  DKNet does not enter the backup). Never ship an unverified
+  splits leg, and never splice DKNet into the AN splits series.
+- AN splits leg (2026-12-11, Nico approved): AN webpage plain-HTTP
+  from runner IPs gets a robot challenge, but the Next.js JSON
+  endpoint (_next/data/<buildId>/nba/public-betting.json) answers
+  runner IPs normally when given the current buildId (probe run
+  48773262090). The VM publishes its current buildId to the repo
+  (an_build_id.json, refreshed every publish cycle); this leg reads
+  it, makes ONE JSON request, and parses book 15 (Consensus, the
+  production splits_dense口径) with the same validation as the
+  production splits collector. FAILURE ISOLATION: any leg failure
+  (missing/stale buildId -> 404, 403/429, timeout, parse error)
+  records legs.an_splits.err and never delays or drops the other
+  four legs or the artifact upload. No retries around blocks.
+  Leg-level switch: backup_config.json "an_splits_enabled": false
+  disables only this leg; the global "enabled" kill switch still
+  disables everything before any fetch. Shadow-first like the rest:
+  ticks merge into the shadow store, production only via the
+  verified backfill discipline.
 - Exchange cash (Kalshi/Polymarket perteam_state) is NOT collected:
   the production collectors walk trade history back to already-seen
   trades on recovery, so the cash leg self-heals without backup.
@@ -94,6 +109,21 @@ ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreb
 KALSHI_BASE = "https://api.elections.kalshi.com/trade-api/v2"
 POLY_BASE = "https://gamma-api.polymarket.com"
 PX_BASE = "https://cash.api.prophetx.co/trade/public/api/v1"  # production host; api.prophetx.com is unreachable (DNS fail on runner, conn fail here)
+# AN splits leg (2026-12-11): JSON endpoint direct, book 15 only.
+AN_JSON_TMPL = ("https://www.actionnetwork.com/_next/data/%s/"
+                "nba/public-betting.json")
+AN_REFERER = "https://www.actionnetwork.com/nba/public-betting"
+AN_BOOK_ID = "15"  # Consensus -- the production splits_dense口径
+AN_MARKETS = ("spread", "total", "moneyline")
+# AN abbr -> library abbr (same map as production splits collector).
+AN_ABBR_MAP = {"NY": "NYK", "SA": "SAS", "NO": "NOP", "GS": "GSW",
+               "WSH": "WAS", "BK": "BKN", "PHO": "PHX", "UTAH": "UTA"}
+# buildId older than this is not even tried. The fetched_at stamp ages
+# while the VM is dead (exactly when the backup matters), so the bound
+# must cover a long outage; a rotated buildId 404s gracefully anyway.
+# 72h stops futile requests from a clearly-dead state file while
+# covering a weekend-long absence.
+AN_BUILD_ID_MAX_AGE_HOURS = 72
 
 
 def fetch_json(url, timeout=25, attempts=2):
@@ -607,6 +637,177 @@ def prophetx_ticks(now_utc, now_bj):
                    "tick_err": tick_err}
 
 
+# ---------------------------------------------------------------- AN splits
+def an_parse_game_markets(g):
+    """Parse one AN game, book 15 only. (parsed_or_None, err).
+
+    Mirrors the production splits collector's parse_game_markets
+    validation exactly (3 markets, exactly 2 rows each, percents
+    numeric 0-100, both sides sum to 100) plus one stricter rule:
+    any is_live row drops the game (live lines never pose as close).
+    A failing game is dropped, never repaired or guessed."""
+    try:
+        by_id = {t["id"]: t.get("abbr") for t in g.get("teams", [])}
+        away = AN_ABBR_MAP.get(by_id.get(g.get("away_team_id")),
+                               by_id.get(g.get("away_team_id")))
+        home = AN_ABBR_MAP.get(by_id.get(g.get("home_team_id")),
+                               by_id.get(g.get("home_team_id")))
+        start = datetime.fromisoformat(g["start_time"].replace("Z", "+00:00"))
+        event = g["markets"][AN_BOOK_ID]["event"]
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None, "game_structure_unexpected"
+    if not away or not home:
+        return None, "team_abbr_missing"
+    out = {}
+    for mkt in AN_MARKETS:
+        rows = event.get(mkt)
+        if not isinstance(rows, list) or len(rows) != 2:
+            return None, "market_%s_not_2_rows" % mkt
+        sides = {}
+        for r in rows:
+            try:
+                if r.get("is_live"):
+                    return None, "market_%s_live_row" % mkt
+                bi = r["bet_info"]
+                tp = bi["tickets"]["percent"]
+                mp = bi["money"]["percent"]
+                side = r["side"]
+            except (KeyError, TypeError, AttributeError):
+                return None, "market_%s_bet_info_missing" % mkt
+            if not isinstance(tp, (int, float)) or \
+                    not isinstance(mp, (int, float)):
+                return None, "market_%s_percent_not_number" % mkt
+            if not (0 <= tp <= 100 and 0 <= mp <= 100):
+                return None, "market_%s_percent_out_of_range" % mkt
+            if side in sides:
+                return None, "market_%s_duplicate_side" % mkt
+            sides[side] = {"tickets_pct": tp, "money_pct": mp,
+                           "line": r.get("value")}
+        t_sum = sum(v["tickets_pct"] for v in sides.values())
+        m_sum = sum(v["money_pct"] for v in sides.values())
+        if t_sum != 100 or m_sum != 100:
+            return None, "market_%s_percent_sum_not_100" % mkt
+        out[mkt] = sides
+    return {"away": away, "home": home, "start_utc": start,
+            "markets": out, "an_game_id": g.get("id")}, None
+
+
+def an_splits_leg(repo_dir, window, now_utc, now_bj):
+    """AN book-15 splits ticks for window games.
+
+    Returns (ticks_by_gid, leg_info, alarms). FAILURE ISOLATION: this
+    function never raises; every failure path returns empty ticks with
+    leg_info["err"] set, so the other four legs and the artifact
+    upload proceed untouched. Exactly ONE HTTP request, no retries:
+    a 403/429/404 stops the leg for this run (never retry around a
+    block). Matching mirrors the production collector: (away, home)
+    pair plus AN start_time within 3h of tipoff; if two AN games
+    match one window game the game is dropped with an alarm
+    (ambiguous = unsafe), and an AN game matching no window game is
+    ignored. Ticks carry the production splits_dense schema plus
+    away/home (for the merge-side gate; stripped at merge)."""
+    info = {"games_ok": 0, "err": None, "build_id_age_min": None,
+            "an_games_total": None, "dropped": []}
+    alarms = []
+    try:
+        override = os.environ.get("BACKUP_AN_BUILD_ID_OVERRIDE") or ""
+        if override:
+            # test-only (workflow_dispatch input): bogus-buildId
+            # failure-isolation proof. Cron runs never set this.
+            build_id = override
+            info["build_id_age_min"] = 0.0
+            info["build_id_override"] = True
+        else:
+            try:
+                with open(os.path.join(repo_dir, "an_build_id.json")) as f:
+                    state = json.load(f)
+                build_id = state.get("build_id")
+                fetched = datetime.fromisoformat(state.get("fetched_at_bj"))
+            except Exception:  # noqa: BLE001
+                info["err"] = "build_id_file_missing_or_bad"
+                return {}, info, alarms
+            if not build_id or not isinstance(build_id, str):
+                info["err"] = "build_id_empty"
+                return {}, info, alarms
+            age_h = (now_bj - fetched).total_seconds() / 3600.0
+            info["build_id_age_min"] = round(age_h * 60.0, 1)
+            if age_h > AN_BUILD_ID_MAX_AGE_HOURS:
+                info["err"] = "build_id_too_old_%.1fh" % age_h
+                return {}, info, alarms
+        # ONE request, hard timeout, no retry.
+        req = urllib.request.Request(
+            AN_JSON_TMPL % build_id,
+            headers=dict(UA, Referer=AN_REFERER))
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                body = resp.read().decode("utf-8", errors="ignore")
+                status = resp.status
+        except urllib.error.HTTPError as e:
+            info["err"] = "http_%d" % e.code
+            return {}, info, alarms
+        except Exception as e:  # noqa: BLE001
+            info["err"] = "%s:%s" % (type(e).__name__, str(e)[:80])
+            return {}, info, alarms
+        if status != 200:
+            info["err"] = "http_%s" % status
+            return {}, info, alarms
+        try:
+            payload = json.loads(body)
+            an_games = payload["pageProps"]["scoreboardResponse"]["games"]
+            if not isinstance(an_games, list):
+                raise ValueError("games_not_a_list")
+        except Exception as e:  # noqa: BLE001
+            info["err"] = "json_parse:%s" % str(e)[:80]
+            return {}, info, alarms
+        info["an_games_total"] = len(an_games)
+        candidates = {}
+        for g in an_games:
+            if not isinstance(g, dict):
+                continue
+            pg, perr = an_parse_game_markets(g)
+            if pg is None:
+                info["dropped"].append("an_parse:%s" % perr)
+                continue
+            candidates.setdefault((pg["away"], pg["home"]), []).append(pg)
+        ticks = {}
+        for g in window:
+            gid = g["game_id"]
+            tip_utc = g["tipoff_bj"].astimezone(timezone.utc)
+            mins = (g["tipoff_bj"] - now_bj).total_seconds() / 60.0
+            if mins <= 0:
+                continue  # never collect in-play splits
+            matches = [pg for pg in candidates.get((g["away"], g["home"]), [])
+                       if abs((pg["start_utc"] - tip_utc).total_seconds())
+                       <= 3 * 3600]
+            if not matches:
+                info["dropped"].append("not_in_an:%s" % gid)
+                continue
+            if len(matches) > 1:
+                alarms.append({"game_id": gid, "leg": "an_splits",
+                               "reason": "ambiguous_an_match:%d"
+                                         % len(matches)})
+                continue
+            best = matches[0]
+            ticks[gid] = {
+                "tick_id": "splits-%s-%s" % (
+                    gid, now_bj.strftime("%Y%m%dT%H%M%S")),
+                "observed_at": now_utc.isoformat(),
+                "observed_at_bj": now_bj.isoformat(),
+                "minutes_to_tipoff": round(mins, 1),
+                "interval_min": 10,
+                "source": "backup",
+                "an_game_id": best["an_game_id"],
+                "away": best["away"],
+                "home": best["home"],
+                "markets": best["markets"],
+            }
+        info["games_ok"] = len(ticks)
+        return ticks, info, alarms
+    except Exception as e:  # noqa: BLE001 -- isolation: never propagate
+        info["err"] = "leg_exception:%s" % str(e)[:100]
+        return {}, info, alarms
+
+
 # ---------------------------------------------------------------- total gate
 def gate_dense_games(games_out, window_map):
     """Total gate for dense ticks (2026-12-03 audit).
@@ -650,8 +851,36 @@ def gate_dense_games(games_out, window_map):
                 alarms.append({"game_id": gid, "leg": "polymarket",
                                "reason": "outcomes_not_teams:%s" % sorted(pr.keys())})
                 ea["polymarket"] = None
+        # AN splits tick (2026-12-11): teams must be this game's teams
+        # and every market's percents must sum to 100; a failing tick
+        # is dropped alone, never taking the dense legs with it.
+        st = (games_out[gid] or {}).get("an_splits_tick")
+        if st is not None:
+            bad = None
+            if st.get("away") != away or st.get("home") != home:
+                bad = "team_mismatch:%s/%s" % (st.get("away"), st.get("home"))
+            else:
+                for mkt in AN_MARKETS:
+                    sides = ((st.get("markets") or {}).get(mkt) or {})
+                    if len(sides) != 2:
+                        bad = "market_%s_not_2_sides" % mkt
+                        break
+                    try:
+                        t_sum = sum(v["tickets_pct"] for v in sides.values())
+                        m_sum = sum(v["money_pct"] for v in sides.values())
+                    except Exception:  # noqa: BLE001
+                        bad = "market_%s_bad_percents" % mkt
+                        break
+                    if t_sum != 100 or m_sum != 100:
+                        bad = "market_%s_percent_sum_not_100" % mkt
+                        break
+            if bad:
+                alarms.append({"game_id": gid, "leg": "an_splits",
+                               "reason": bad})
+                games_out[gid].pop("an_splits_tick", None)
+                st = None
         legs_left = [ea.get("kalshi"), ea.get("polymarket"),
-                     tick.get("odds_espn")]
+                     tick.get("odds_espn"), st]
         if all(v is None for v in legs_left):
             alarms.append({"game_id": gid, "leg": "game",
                            "reason": "all_legs_null_or_dropped"})
@@ -777,7 +1006,8 @@ def main():
                      "dup_dropped": []},
             "kalshi": {"games_ok": 0, "err": None},
             "polymarket": {"games_ok": 0, "err": None},
-            "prophetx": {"ticks": 0, "err": None}}
+            "prophetx": {"ticks": 0, "err": None},
+            "an_splits": {"games_ok": 0, "err": None}}
 
     games_out = {}
     for g in window:
@@ -850,6 +1080,24 @@ def main():
     for gid in espn_team_mismatch:
         gate_alarms.append({"game_id": gid, "leg": "espn",
                             "reason": "team_mismatch"})
+
+    # AN splits leg (2026-12-11): runs after the dense legs are
+    # fetched, before the total gate, so the gate validates its ticks
+    # too. Fully failure-isolated (an_splits_leg never raises); the
+    # leg-level switch backup_config.json "an_splits_enabled": false
+    # disables only this leg. The global kill switch already exited
+    # above, before any fetch.
+    if cfg.get("an_splits_enabled", True):
+        an_ticks, an_info, an_alarms = an_splits_leg(
+            args.repo_dir, window, now_utc, now_bj)
+        legs["an_splits"] = an_info
+        gate_alarms += an_alarms
+        for gid, tick in an_ticks.items():
+            if gid in games_out:
+                games_out[gid]["an_splits_tick"] = tick
+    else:
+        legs["an_splits"] = {"games_ok": 0, "err": "leg_disabled_by_config"}
+
     gate_alarms += gate_dense_games(games_out, window_map)
 
     px_ticks, px_info = prophetx_ticks(now_utc, now_bj)

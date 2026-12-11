@@ -15,8 +15,8 @@ name: NBA backup collector (gap data via artifacts only)
 # FIRST checks whether the local VM is alive (beta_latest.json
 # freshness, 5-min threshold, aligned with the liveness alarm).
 # If the board is fresh, exits WITHOUT collecting. Only when the
-# board is stale does it collect one snapshot of the 4 legs
-# (ESPN/Kalshi/Polymarket/ProphetX) and upload it as a GitHub
+# board is stale does it collect one snapshot of the 5 legs
+# (ESPN/Kalshi/Polymarket/ProphetX/AN splits) and upload it as a GitHub
 # Actions artifact (retention 1 day). Collected DATA never enters
 # git history.
 #
@@ -28,11 +28,20 @@ name: NBA backup collector (gap data via artifacts only)
 #   collection instantly (the collector exits before any fetch).
 # - Conservative threshold: stale_minutes 5 in backup_config.json
 #   (was 10; lowered 2026-12-05 after a 9-min-stale board was skipped).
-# - NO DKNet leg in v1 (Playwright on the runner is unverified):
-#   odds + company line only. DKNet is a v2 candidate.
-# - AN is skipped (blocked from runner IPs); ESPN covers the company line.
+# - NO DKNet leg (Playwright on the runner is unverified; Nico
+#   2026-12-11 re-confirmed DKNet stays out): odds + company line +
+#   AN splits only.
+# - AN splits leg (2026-12-11): AN webpage is robot-challenged from
+#   runner IPs, but the Next.js JSON endpoint answers when given the
+#   current buildId, which the VM publishes to the repo as
+#   an_build_id.json every publish cycle. One request per collect
+#   run, failure-isolated (never delays/drops the other legs).
+#   Leg switch: backup_config.json "an_splits_enabled": false.
 # - workflow_dispatch "force_collect" is test-only: it forces one
 #   collection run regardless of freshness. Cron runs never force.
+# - workflow_dispatch "an_build_id_override" is test-only: forces a
+#   (bogus) buildId to prove AN-leg failure isolation. Cron runs
+#   never set it.
 on:
   schedule:
     - cron: '3,13,23,33,43,53 * * * *'
@@ -43,6 +52,11 @@ on:
         required: false
         default: false
         type: boolean
+      an_build_id_override:
+        description: 'Override AN buildId (test only; bogus value proves failure isolation)'
+        required: false
+        default: ''
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -62,6 +76,7 @@ jobs:
         id: collect
         env:
           BACKUP_FORCE_COLLECT: ${{ inputs.force_collect }}
+          BACKUP_AN_BUILD_ID_OVERRIDE: ${{ inputs.an_build_id_override }}
         run: |
           # collector exits 0 on leg failures (verdict is in the summary);
           # a non-zero exit means a real crash and fails this step loudly.
