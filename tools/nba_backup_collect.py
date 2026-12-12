@@ -329,7 +329,7 @@ def _odds_teams_match(ev, odds):
         return True
 
 
-def drop_dup_espn_legs(games_out):
+def drop_dup_espn_legs(games_out, details=None):
     """Guard 2 (2026-12-03 cross-game incident): drop the ESPN leg for
     every game sharing an identical moneyline with another game in the
     same run, and return the dropped game_ids (sorted).
@@ -337,9 +337,17 @@ def drop_dup_espn_legs(games_out):
     Two different NBA games essentially never have an identical
     (away, home) moneyline pair; an identical pair means one game's
     line was copied into another. Dropping is safe; the next run
-    re-collects. Mutates games_out in place."""
+    re-collects. Mutates games_out in place.
+
+    2026-12-13: when `details` (a dict) is passed, fill it with
+    {gid: {"moneyline": [away, home], "dup_with": [partner gids]}}
+    BEFORE dropping, so the gate alarm carries the dropped values.
+    Without them a dup alarm is undiagnosable after the fact (the
+    2026-12-13 00:15 wake: GSW-CLE/ORL-PHI genuinely both +120/-142,
+    home -2.5 -- provable only by re-fetching ESPN live)."""
     seen = {}
     dup = set()
+    by_key = {}
     for gid, g in (games_out or {}).items():
         dt = (g or {}).get("dense_tick") or {}
         oe = dt.get("odds_espn") or {}
@@ -347,11 +355,20 @@ def drop_dup_espn_legs(games_out):
         key = (ml.get("away"), ml.get("home"))
         if key == (None, None):
             continue
+        by_key.setdefault(key, []).append(gid)
         if key in seen:
             dup.add(gid)
             dup.add(seen[key])
         else:
             seen[key] = gid
+    if details is not None:
+        for key, gids in by_key.items():
+            if len(gids) > 1:
+                for gid in gids:
+                    details[gid] = {
+                        "moneyline": [key[0], key[1]],
+                        "dup_with": sorted(x for x in gids if x != gid),
+                    }
     for gid in dup:
         games_out[gid]["dense_tick"]["odds_espn"] = None
     return sorted(dup)
@@ -1348,7 +1365,9 @@ def main():
     # Drop the ESPN leg for every game sharing the duplicated value and
     # record it; the next run (1 min later) re-collects. Dropping a leg
     # is safe; writing a wrong line is not.
-    legs["espn"]["dup_dropped"] = drop_dup_espn_legs(games_out)
+    espn_dup_details = {}
+    legs["espn"]["dup_dropped"] = drop_dup_espn_legs(
+        games_out, details=espn_dup_details)
 
     # Total gate (2026-12-03 audit): before anything is written, every
     # leg of every tick must name this game's teams. A failing leg is
@@ -1373,8 +1392,19 @@ def main():
                      if g["status"] in ("pre", "")}
     gate_alarms = []
     for gid in legs["espn"]["dup_dropped"]:
-        gate_alarms.append({"game_id": gid, "leg": "espn",
-                            "reason": "dup_moneyline"})
+        alarm = {"game_id": gid, "leg": "espn",
+                 "reason": "dup_moneyline"}
+        # 2026-12-13: carry the dropped pair + partner game(s) so the
+        # merge side can tell a genuine same-line coincidence (both
+        # games really -142, corroborated by AN spread + exchange
+        # price) from a true cross-game copy, and so the alarm is
+        # diagnosable without re-fetching ESPN.
+        det = espn_dup_details.get(gid) or {}
+        if det.get("moneyline"):
+            alarm["moneyline"] = det["moneyline"]
+        if det.get("dup_with"):
+            alarm["dup_with"] = det["dup_with"]
+        gate_alarms.append(alarm)
     for gid in espn_team_mismatch:
         gate_alarms.append({"game_id": gid, "leg": "espn",
                             "reason": "team_mismatch"})
