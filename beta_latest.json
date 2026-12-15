@@ -1,6 +1,6 @@
 {
   "schema": "beta_latest_v1",
-  "generated_at_bj": "2026-12-15T11:26:01.229939+08:00",
+  "generated_at_bj": "2026-12-15T11:28:01.119932+08:00",
   "slate_bj": "2026-12-15",
   "rule": "net-move lean, never strong; NBA footprints expanded-layer only, no gate, no star removal; opening-shell filter applied (best_back<=1.05 or best_lay>=100 skipped)",
   "data_as_of": {
@@ -9914,7 +9914,7 @@
         "exchange_above_company_betfair": null,
         "exchange_close_vs_company": {
           "prophetx": {
-            "close_underdog_p": 27.6,
+            "close_underdog_p": 27.4,
             "above_company": false
           },
           "kalshi": {
@@ -10866,15 +10866,23 @@
       "note": "预告：只报对阵、开赛时间、公司盘口线，不带星、不写结论",
       "strips": {
         "prophetx": {
-          "events_total": 0,
-          "events_display_last7": [],
+          "events_total": 1,
+          "events_display_last7": [
+            {
+              "minutes_to_tip": 1314.4,
+              "move_pts": 1.2,
+              "color": "blue",
+              "size": "micro",
+              "p_pct": 37.2
+            }
+          ],
           "net_pts": 0.7,
           "lean": "flat",
           "open_p": 36.0,
           "close_p": 36.7,
-          "ticks": 25,
-          "total_stake_usd": 7628.82,
-          "total_stake_disp": "$7.6千"
+          "ticks": 43,
+          "total_stake_usd": 7936.63,
+          "total_stake_disp": "$7.9千"
         },
         "kalshi": {
           "events_total": 1,
@@ -10891,16 +10899,23 @@
           "lean": "blue",
           "open_p": 33.5,
           "close_p": 36.5,
-          "ticks": 18
+          "ticks": 34
         },
         "polymarket": {
-          "events_total": 1,
+          "events_total": 2,
           "events_display_last7": [
             {
-              "minutes_to_tip": 1300.5,
-              "move_pts": 4.0,
+              "minutes_to_tip": 1347.4,
+              "move_pts": 2.0,
               "color": "blue",
-              "size": "medium",
+              "size": "small",
+              "p_pct": 35.5
+            },
+            {
+              "minutes_to_tip": 1326.5,
+              "move_pts": 2.0,
+              "color": "blue",
+              "size": "small",
               "p_pct": 37.5
             }
           ],
@@ -10908,7 +10923,7 @@
           "lean": "blue",
           "open_p": 33.5,
           "close_p": 37.5,
-          "ticks": 18
+          "ticks": 34
         }
       },
       "company_lines": {
@@ -10941,18 +10956,18 @@
             "volume_usd": 12654.2,
             "open_interest": 10589.87,
             "buy": {
-              "shares": 12732.47,
-              "usd": 8752.71,
-              "trades": 468
+              "shares": 13002.75,
+              "usd": 8928.4,
+              "trades": 470
             },
             "sell": {
               "shares": 1673.51,
               "usd": 522.51,
               "trades": 78
             },
-            "total_shares": 14405.98,
-            "total_usd": 9275.22,
-            "volume_fp": 14405.98
+            "total_shares": 14676.26,
+            "total_usd": 9450.91,
+            "volume_fp": 14676.26
           },
           "home": {
             "code": "CLE",
@@ -10961,24 +10976,24 @@
             "volume_usd": 49872.54,
             "open_interest": 15818.68,
             "buy": {
-              "shares": 27508.38,
-              "usd": 9545.51,
-              "trades": 224
+              "shares": 27767.23,
+              "usd": 9641.28,
+              "trades": 226
             },
             "sell": {
               "shares": 22814.34,
               "usd": 16890.49,
               "trades": 92
             },
-            "total_shares": 50322.72,
-            "total_usd": 26436.0,
-            "volume_fp": 50322.72
+            "total_shares": 50581.57,
+            "total_usd": 26531.77,
+            "volume_fp": 50581.57
           },
           "as_of_bj": "2026-12-15T11:19:32.814950+08:00",
           "source": "Kalshi markets API volume_fp per team (lifetime)",
-          "shadow_as_of_bj": "2026-12-15T11:25:54.612605+08:00",
+          "shadow_as_of_bj": "2026-12-15T11:27:54.412602+08:00",
           "shadow_window_start_bj": "2026-12-11T10:02:52.680251+08:00",
-          "shadow_trades_count": 862,
+          "shadow_trades_count": 866,
           "shadow_source": "Kalshi trade-api trades, per-team taker_side yes/no"
         },
         "polymarket": {
@@ -11017,7 +11032,7 @@
           "window_start_bj": "2026-12-06T12:40:39+08:00",
           "backfill_complete": true,
           "trades_count": 79,
-          "last_updated_bj": "2026-12-15T11:26:13.036523+08:00",
+          "last_updated_bj": "2026-12-15T11:28:09.505906+08:00",
           "source": "Polymarket data-api trades, per-outcome sum(size*price) + buy/sell split"
         },
         "display_only": true,
@@ -11039,7 +11054,7 @@
   "daily_summary": {
     "date_bj": "2026-12-15",
     "us_date": null,
-    "generated_at_bj": "2026-12-15T11:26:01.229939+08:00",
+    "generated_at_bj": "2026-12-15T11:28:01.119932+08:00",
     "predicted": 0,
     "correct": 0,
     "wrong": 0,
@@ -11055,7 +11070,8 @@
         "lean": "fifty",
         "strength": "weak",
         "final_score": null,
-        "result": "pending"
+        "result": "pending",
+        "live_score": null
       },
       {
         "game_id": "20261214-GSW-MEM",
@@ -11065,7 +11081,8 @@
         "lean": "fifty",
         "strength": "weak",
         "final_score": null,
-        "result": "pending"
+        "result": "pending",
+        "live_score": null
       },
       {
         "game_id": "20261214-TOR-CHA",
@@ -11075,7 +11092,8 @@
         "lean": "fifty",
         "strength": "weak",
         "final_score": null,
-        "result": "pending"
+        "result": "pending",
+        "live_score": null
       },
       {
         "game_id": "20261214-ATL-PHX",
@@ -11085,7 +11103,8 @@
         "lean": "blue",
         "strength": "weak",
         "final_score": null,
-        "result": "pending"
+        "result": "pending",
+        "live_score": null
       },
       {
         "game_id": "20261214-MIA-CHI",
@@ -11095,7 +11114,8 @@
         "lean": "yellow",
         "strength": "weak",
         "final_score": null,
-        "result": "pending"
+        "result": "pending",
+        "live_score": null
       },
       {
         "game_id": "20261214-MIL-DAL",
@@ -11105,7 +11125,8 @@
         "lean": "yellow",
         "strength": "medium",
         "final_score": null,
-        "result": "pending"
+        "result": "pending",
+        "live_score": null
       },
       {
         "game_id": "20261214-WAS-BOS",
@@ -11115,7 +11136,8 @@
         "lean": "blue",
         "strength": "weak",
         "final_score": null,
-        "result": "pending"
+        "result": "pending",
+        "live_score": null
       },
       {
         "game_id": "20261214-BKN-DET",
@@ -11125,7 +11147,8 @@
         "lean": "yellow",
         "strength": "weak",
         "final_score": null,
-        "result": "pending"
+        "result": "pending",
+        "live_score": null
       },
       {
         "game_id": "20261214-MIN-UTA",
@@ -11135,7 +11158,8 @@
         "lean": "fifty",
         "strength": "weak",
         "final_score": null,
-        "result": "pending"
+        "result": "pending",
+        "live_score": null
       },
       {
         "game_id": "20261214-NOP-LAL",
@@ -11145,7 +11169,8 @@
         "lean": "yellow",
         "strength": "medium",
         "final_score": null,
-        "result": "pending"
+        "result": "pending",
+        "live_score": null
       },
       {
         "game_id": "20261214-NYK-HOU",
@@ -11155,7 +11180,8 @@
         "lean": "blue",
         "strength": "weak",
         "final_score": null,
-        "result": "pending"
+        "result": "pending",
+        "live_score": null
       }
     ],
     "note": "蓝=看好下盘赢，黄=看好上盘赢，五五开不计对错；只记定格星，初星不计；预告场不计入。"
