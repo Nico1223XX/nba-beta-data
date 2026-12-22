@@ -1,6 +1,6 @@
 {
   "schema": "beta_latest_v1",
-  "generated_at_bj": "2026-12-22T11:10:02.882437+08:00",
+  "generated_at_bj": "2026-12-22T11:12:02.959063+08:00",
   "slate_bj": "2026-12-22",
   "rule": "net-move lean, never strong; NBA footprints expanded-layer only, no gate, no star removal; opening-shell filter applied (best_back<=1.05 or best_lay>=100 skipped)",
   "data_as_of": {
@@ -10580,13 +10580,13 @@
               "p_pct": 20.3
             }
           ],
-          "net_pts": -4.5,
+          "net_pts": -5.0,
           "lean": "yellow",
           "open_p": 25.4,
-          "close_p": 20.9,
-          "ticks": 1344,
-          "total_stake_usd": 112511.36,
-          "total_stake_disp": "$11.3万"
+          "close_p": 20.4,
+          "ticks": 1346,
+          "total_stake_usd": 111113.17,
+          "total_stake_disp": "$11.1万"
         },
         "kalshi": {
           "events_total": 3,
@@ -10617,7 +10617,7 @@
           "lean": "yellow",
           "open_p": 27.5,
           "close_p": 20.5,
-          "ticks": 30
+          "ticks": 31
         },
         "polymarket": {
           "events_total": 6,
@@ -10669,15 +10669,15 @@
           "lean": "yellow",
           "open_p": 27.5,
           "close_p": 20.5,
-          "ticks": 31
+          "ticks": 32
         }
       },
-      "beta_lean": "fifty",
-      "beta_strength": "weak",
-      "beta_note": "赔率黄与资金变动蓝打架，不判边",
+      "beta_lean": "yellow",
+      "beta_strength": "medium",
+      "beta_note": "赔率黄，资金内部打架，保留赔率强度，medium",
       "odds_lean": "yellow",
       "odds_strength": "medium",
-      "money_lean": "blue",
+      "money_lean": "conflict",
       "money_detail": {
         "dk_dir": "blue",
         "dk_first_pct": 4.3,
@@ -10686,42 +10686,42 @@
         "dk_last_hour_delta_pts": 1.0,
         "dk_last_hour_dir": "flat",
         "dk_unstable": false,
-        "exchange_dir": "single",
+        "exchange_dir": "yellow",
         "exchange_first_share_pct": 19.4,
-        "exchange_last_share_pct": 14.9,
-        "exchange_delta_pts": -4.5,
+        "exchange_last_share_pct": 15.0,
+        "exchange_delta_pts": -4.4,
         "exchange_by_market": {
           "kalshi": {
             "dir": "yellow",
-            "delta_pts": -5.3,
+            "delta_pts": -5.2,
             "first_share_pct": 20.3,
-            "last_share_pct": 15.0
+            "last_share_pct": 15.1
           },
           "polymarket": {
-            "dir": "flat",
-            "delta_pts": -1.9,
+            "dir": "yellow",
+            "delta_pts": -2.0,
             "first_share_pct": 16.6,
-            "last_share_pct": 14.7
+            "last_share_pct": 14.6
           }
         },
         "exchange_baseline": "24h",
         "exchange_baseline_bj": "2026-12-21T11:40:11.426301+08:00",
         "exchange_60min_share_pct": 11.4,
         "exchange_last_hour_dir": "blue",
-        "exchange_last_hour_delta_pts": 3.3,
+        "exchange_last_hour_delta_pts": 3.4,
         "exchange_last_hour_by_market": {
           "kalshi": {
             "dir": "blue",
-            "delta_pts": 2.4
+            "delta_pts": 2.5
           },
           "polymarket": {
             "dir": "blue",
             "delta_pts": 5.5
           }
         },
-        "exchange_favor_underdog_usd": 22699.4,
-        "exchange_favor_favorite_usd": 129824.16,
-        "money_status": "single",
+        "exchange_favor_underdog_usd": 23072.72,
+        "exchange_favor_favorite_usd": 130907.5,
+        "money_status": "internal_conflict",
         "blue_positive": true,
         "blue_positive_reasons": [
           "dk"
@@ -10872,14 +10872,14 @@
               "odds_mean": 20.6,
               "money_mean": 7.0,
               "source_means": {
-                "prophetx": 20.9,
+                "prophetx": 20.8,
                 "kalshi": 20.5,
                 "polymarket": 20.5
               },
               "d_odds": 0.0,
               "d_money": 0.6,
               "source_deltas": {
-                "prophetx": 0.2,
+                "prophetx": 0.1,
                 "kalshi": 0.0,
                 "polymarket": 0.0
               }
@@ -10889,12 +10889,12 @@
           "opposite_share": 1.0
         }
       },
-      "fifty_subtype": "赔率资金打架",
+      "fifty_subtype": null,
       "combined_rule": "2026-11-10 ProphetX顶替Betfair进赔率线；2026-11-01两线合判（2026-11-01晚三家联动版）：赔率=三家交易所净动，资金=DK钱%变动（首3档均值->末3档均值>=2点，最后一小时反向则记不稳定）+Kalshi/Polymarket各自看好占比变动（快照基线->当前>=2点，两家同向才算交易所方向），联动价=ProphetX/Kalshi/Polymarket三家段均值平均、主要段须至少两家同向>=0.5点才算，联动段从5段细化为10段（24~18、18~12、12~9、9~6、6~4、4~3、3~2、2~1、1~0.5、0.5~0小时）、联动以占比计（联动段赔率动量占比>=50%才算联动、反向占比>=50%才算反向、两者都有为混杂），钱在同一段或滞后一段同向>=1点才算联动，资金终点反向但未在主要赔率段联动反向时给弱星、只有联动反向或联动无法证时才五五开；强星已重开（2026-11-03）：中星＋三家净动同向且平均绝对值>5点＋两路钱同向＋联动＋末小时赔率与钱都不反向时升强星；交易所现金时间序列自今晚起每2分钟存exchange_cash_series.jsonl、暂不进联动判定、攒够再用",
       "star": {
-        "lean": "fifty",
-        "strength": "weak",
-        "note": "赔率黄与资金变动蓝打架，不判边"
+        "lean": "yellow",
+        "strength": "medium",
+        "note": "赔率黄，资金内部打架，保留赔率强度，medium"
       },
       "tipoff_bj": "2026-12-22T11:30:00+08:00",
       "phase": "collecting",
@@ -10928,86 +10928,86 @@
             "code": "DEN",
             "bid": 0.79,
             "ask": 0.8,
-            "volume_usd": 112681.51,
-            "open_interest": 109352.15,
+            "volume_usd": 112966.83,
+            "open_interest": 109637.47,
             "buy": {
-              "shares": 110518.52,
-              "usd": 87896.85,
-              "trades": 1048
+              "shares": 111731.66,
+              "usd": 88867.37,
+              "trades": 1070
             },
             "sell": {
               "shares": 2278.6,
               "usd": 485.8,
               "trades": 94
             },
-            "total_shares": 112797.12,
-            "total_usd": 88382.65,
-            "volume_fp": 112797.12
+            "total_shares": 114010.26,
+            "total_usd": 89353.17,
+            "volume_fp": 114008.26
           },
           "home": {
             "code": "LAC",
             "bid": 0.2,
             "ask": 0.21,
-            "volume_usd": 79353.21,
-            "open_interest": 76354.65,
+            "volume_usd": 81075.55,
+            "open_interest": 78076.99,
             "buy": {
-              "shares": 75788.64,
-              "usd": 15702.54,
-              "trades": 946
+              "shares": 77558.89,
+              "usd": 16074.66,
+              "trades": 968
             },
             "sell": {
-              "shares": 5106.43,
-              "usd": 3999.65,
-              "trades": 85
+              "shares": 5150.29,
+              "usd": 4034.73,
+              "trades": 87
             },
-            "total_shares": 80895.07,
-            "total_usd": 19702.19,
-            "volume_fp": 80646.89
+            "total_shares": 82709.18,
+            "total_usd": 20109.39,
+            "volume_fp": 82219.84
           },
-          "as_of_bj": "2026-12-22T11:08:30.857938+08:00",
+          "as_of_bj": "2026-12-22T11:10:30.852097+08:00",
           "source": "Kalshi markets API volume_fp per team (lifetime)",
-          "shadow_as_of_bj": "2026-12-22T11:09:50.133131+08:00",
+          "shadow_as_of_bj": "2026-12-22T11:11:50.134707+08:00",
           "shadow_window_start_bj": "2026-12-18T13:42:26.061738+08:00",
-          "shadow_trades_count": 2173,
+          "shadow_trades_count": 2219,
           "shadow_source": "Kalshi trade-api trades, per-team taker_side yes/no"
         },
         "polymarket": {
           "away": {
             "code": "DEN",
-            "traded_usd": 39963.3,
+            "traded_usd": 40041.04,
             "buy": {
-              "shares": 47720.2,
-              "usd": 37890.78,
-              "trades": 197
+              "shares": 47817.38,
+              "usd": 37968.52,
+              "trades": 201
             },
             "sell": {
               "shares": 2596.17,
               "usd": 2072.52,
               "trades": 5
             },
-            "total_shares": 50316.37
+            "total_shares": 50413.55
           },
           "home": {
             "code": "LAC",
-            "traded_usd": 4475.42,
+            "traded_usd": 4476.62,
             "buy": {
-              "shares": 20911.17,
-              "usd": 4438.54,
-              "trades": 89
+              "shares": 20916.88,
+              "usd": 4439.74,
+              "trades": 90
             },
             "sell": {
               "shares": 174.4,
               "usd": 36.88,
               "trades": 4
             },
-            "total_shares": 21085.57
+            "total_shares": 21091.28
           },
           "whole_market_volume_usd": 70820.230713,
-          "as_of_bj": "2026-12-22T11:08:30.857938+08:00",
+          "as_of_bj": "2026-12-22T11:10:30.852097+08:00",
           "window_start_bj": "2026-12-16T07:11:33+08:00",
           "backfill_complete": true,
-          "trades_count": 295,
-          "last_updated_bj": "2026-12-22T11:10:14.874795+08:00",
+          "trades_count": 300,
+          "last_updated_bj": "2026-12-22T11:11:44.547524+08:00",
           "source": "Polymarket data-api trades, per-outcome sum(size*price) + buy/sell split"
         },
         "display_only": true,
@@ -11123,7 +11123,7 @@
         "exchange_above_company_betfair": null,
         "exchange_close_vs_company": {
           "prophetx": {
-            "close_underdog_p": 20.9,
+            "close_underdog_p": 20.4,
             "above_company": false
           },
           "kalshi": {
@@ -11145,7 +11145,7 @@
           "money_underdog_pct": 7,
           "tickets_favorite_pct": 93,
           "money_favorite_pct": 93,
-          "as_of_bj": "2026-12-22T11:08:30.852742+08:00",
+          "as_of_bj": "2026-12-22T11:10:30.851936+08:00",
           "source": "AN public-betting DK (splits_dense last tick)",
           "spread_tickets_underdog_pct": 48,
           "spread_money_underdog_pct": 44,
@@ -12460,12 +12460,12 @@
   "daily_summary": {
     "date_bj": "2026-12-22",
     "us_date": null,
-    "generated_at_bj": "2026-12-22T11:10:02.882437+08:00",
+    "generated_at_bj": "2026-12-22T11:12:02.959063+08:00",
     "predicted": 0,
     "correct": 0,
     "wrong": 0,
-    "fifty": 5,
-    "pending": 5,
+    "fifty": 4,
+    "pending": 6,
     "total_games": 10,
     "games": [
       {
@@ -12543,8 +12543,8 @@
         "away": "DEN",
         "home": "LAC",
         "underdog": "LAC",
-        "lean": "fifty",
-        "strength": "weak",
+        "lean": "yellow",
+        "strength": "medium",
         "final_score": null,
         "result": "pending"
       },
