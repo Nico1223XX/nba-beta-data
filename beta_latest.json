@@ -1,6 +1,6 @@
 {
   "schema": "beta_latest_v1",
-  "generated_at_bj": "2026-12-26T05:00:04.745296+08:00",
+  "generated_at_bj": "2026-12-26T05:02:04.710297+08:00",
   "slate_bj": "2026-12-26",
   "rule": "net-move lean, never strong; NBA footprints expanded-layer only, no gate, no star removal; opening-shell filter applied (best_back<=1.05 or best_lay>=100 skipped)",
   "data_as_of": {
@@ -10664,15 +10664,8 @@
       "final_score": null,
       "strips": {
         "prophetx": {
-          "events_total": 10,
+          "events_total": 11,
           "events_display_last7": [
-            {
-              "minutes_to_tip": 1253.9,
-              "move_pts": 3.6,
-              "color": "blue",
-              "size": "small",
-              "p_pct": 50.2
-            },
             {
               "minutes_to_tip": 1252.9,
               "move_pts": 1.0,
@@ -10714,15 +10707,22 @@
               "color": "yellow",
               "size": "micro",
               "p_pct": 47.6
+            },
+            {
+              "minutes_to_tip": 58.7,
+              "move_pts": -1.1,
+              "color": "yellow",
+              "size": "micro",
+              "p_pct": 46.5
             }
           ],
-          "net_pts": 6.7,
+          "net_pts": 6.2,
           "lean": "blue",
           "open_p": 40.3,
-          "close_p": 47.0,
-          "ticks": 1380,
-          "total_stake_usd": 176468.66,
-          "total_stake_disp": "$17.6万"
+          "close_p": 46.5,
+          "ticks": 1381,
+          "total_stake_usd": 212073.1,
+          "total_stake_disp": "$21.2万"
         },
         "kalshi": {
           "events_total": 2,
@@ -10746,7 +10746,7 @@
           "lean": "blue",
           "open_p": 40.0,
           "close_p": 47.5,
-          "ticks": 42
+          "ticks": 43
         },
         "polymarket": {
           "events_total": 10,
@@ -10805,7 +10805,7 @@
           "lean": "blue",
           "open_p": 39.5,
           "close_p": 46.5,
-          "ticks": 44
+          "ticks": 45
         }
       },
       "beta_lean": "blue",
@@ -10824,39 +10824,39 @@
         "dk_unstable": false,
         "exchange_dir": "conflict",
         "exchange_first_share_pct": 45.3,
-        "exchange_last_share_pct": 56.1,
-        "exchange_delta_pts": 10.8,
+        "exchange_last_share_pct": 55.6,
+        "exchange_delta_pts": 10.3,
         "exchange_by_market": {
           "kalshi": {
             "dir": "blue",
-            "delta_pts": 15.5,
+            "delta_pts": 15.1,
             "first_share_pct": 45.6,
-            "last_share_pct": 61.1
+            "last_share_pct": 60.7
           },
           "polymarket": {
             "dir": "yellow",
-            "delta_pts": -5.9,
+            "delta_pts": -6.4,
             "first_share_pct": 44.5,
-            "last_share_pct": 38.6
+            "last_share_pct": 38.1
           }
         },
         "exchange_baseline": "24h",
         "exchange_baseline_bj": "2026-12-25T06:10:35.032309+08:00",
         "exchange_60min_share_pct": 56.1,
-        "exchange_last_hour_dir": "none",
-        "exchange_last_hour_delta_pts": null,
+        "exchange_last_hour_dir": "flat",
+        "exchange_last_hour_delta_pts": -0.5,
         "exchange_last_hour_by_market": {
           "kalshi": {
-            "dir": "none",
-            "delta_pts": null
+            "dir": "flat",
+            "delta_pts": -0.4
           },
           "polymarket": {
-            "dir": "none",
-            "delta_pts": null
+            "dir": "flat",
+            "delta_pts": -0.5
           }
         },
-        "exchange_favor_underdog_usd": 476679.54,
-        "exchange_favor_favorite_usd": 372572.95,
+        "exchange_favor_underdog_usd": 479356.29,
+        "exchange_favor_favorite_usd": 382285.66,
         "money_status": "single",
         "blue_positive": true,
         "blue_positive_reasons": [
@@ -11001,12 +11001,20 @@
             },
             {
               "bin": "T-60~T-30",
-              "odds_mean": null,
-              "money_mean": null,
-              "source_means": {},
-              "d_odds": null,
-              "d_money": null,
-              "source_deltas": {}
+              "odds_mean": 46.9,
+              "money_mean": 78.0,
+              "source_means": {
+                "prophetx": 46.8,
+                "kalshi": 47.5,
+                "polymarket": 46.5
+              },
+              "d_odds": -0.7,
+              "d_money": 18.2,
+              "source_deltas": {
+                "prophetx": -0.6,
+                "kalshi": -0.8,
+                "polymarket": -0.5
+              }
             },
             {
               "bin": "T-30~T-0",
@@ -11040,7 +11048,7 @@
         "ml_home_decimal": 1.855,
         "spread_home": -1.5,
         "total": 219.5,
-        "as_of_bj": "2026-12-26T04:57:48.818712+08:00",
+        "as_of_bj": "2026-12-26T05:01:01.904990+08:00",
         "line_kind": "latest",
         "source": "AN+ESPN median (last 3 ticks)",
         "flip_flag": false,
@@ -11061,86 +11069,86 @@
             "code": "PHI",
             "bid": 0.47,
             "ask": 0.48,
-            "volume_usd": 837911.66,
-            "open_interest": 711660.58,
+            "volume_usd": 861553.74,
+            "open_interest": 735195.3,
             "buy": {
-              "shares": 769486.42,
-              "usd": 365111.88,
-              "trades": 7604
+              "shares": 773241.05,
+              "usd": 366912.85,
+              "trades": 7653
             },
             "sell": {
-              "shares": 90183.27,
-              "usd": 49670.56,
-              "trades": 763
+              "shares": 90685.36,
+              "usd": 49936.67,
+              "trades": 766
             },
-            "total_shares": 859669.69,
-            "total_usd": 414782.44,
-            "volume_fp": 859669.69
+            "total_shares": 863926.41,
+            "total_usd": 416849.52,
+            "volume_fp": 863803.75
           },
           "home": {
             "code": "LAL",
             "bid": 0.53,
             "ask": 0.54,
-            "volume_usd": 437116.07,
-            "open_interest": 383865.19,
+            "volume_usd": 461630.35,
+            "open_interest": 405492.59,
             "buy": {
-              "shares": 381155.44,
-              "usd": 206934.36,
-              "trades": 5837
+              "shares": 392982.85,
+              "usd": 213321.2,
+              "trades": 5881
             },
             "sell": {
-              "shares": 80374.62,
-              "usd": 38985.57,
-              "trades": 899
+              "shares": 80521.95,
+              "usd": 39054.82,
+              "trades": 907
             },
-            "total_shares": 461530.06,
-            "total_usd": 245919.93,
-            "volume_fp": 461502.12
+            "total_shares": 473504.8,
+            "total_usd": 252376.02,
+            "volume_fp": 473479.06
           },
-          "as_of_bj": "2026-12-26T04:55:01.912981+08:00",
+          "as_of_bj": "2026-12-26T05:01:01.904990+08:00",
           "source": "Kalshi markets API volume_fp per team (lifetime)",
-          "shadow_as_of_bj": "2026-12-26T05:00:23.378187+08:00",
+          "shadow_as_of_bj": "2026-12-26T05:02:23.338464+08:00",
           "shadow_window_start_bj": "2026-12-22T03:01:04.146831+08:00",
-          "shadow_trades_count": 15103,
+          "shadow_trades_count": 15207,
           "shadow_source": "Kalshi trade-api trades, per-team taker_side yes/no"
         },
         "polymarket": {
           "away": {
             "code": "PHI",
-            "traded_usd": 73347.68,
+            "traded_usd": 75106.99,
             "buy": {
-              "shares": 155291.17,
-              "usd": 69291.32,
-              "trades": 709
+              "shares": 156430.62,
+              "usd": 69815.52,
+              "trades": 714
             },
             "sell": {
-              "shares": 8209.34,
-              "usd": 4056.34,
-              "trades": 47
+              "shares": 10894.37,
+              "usd": 5291.45,
+              "trades": 49
             },
-            "total_shares": 163500.51
+            "total_shares": 167324.99
           },
           "home": {
             "code": "LAL",
-            "traded_usd": 115680.22,
+            "traded_usd": 118129.1,
             "buy": {
-              "shares": 209414.69,
-              "usd": 111965.53,
-              "trades": 660
+              "shares": 213945.21,
+              "usd": 114414.41,
+              "trades": 664
             },
             "sell": {
               "shares": 7002.8,
               "usd": 3714.68,
               "trades": 55
             },
-            "total_shares": 216417.49
+            "total_shares": 220948.01
           },
-          "whole_market_volume_usd": 346882.417508,
-          "as_of_bj": "2026-12-26T04:55:01.912981+08:00",
+          "whole_market_volume_usd": 352407.914759,
+          "as_of_bj": "2026-12-26T05:01:01.904990+08:00",
           "window_start_bj": "2026-12-17T07:27:42+08:00",
           "backfill_complete": true,
-          "trades_count": 1471,
-          "last_updated_bj": "2026-12-26T05:00:12.167636+08:00",
+          "trades_count": 1482,
+          "last_updated_bj": "2026-12-26T05:02:12.199239+08:00",
           "source": "Polymarket data-api trades, per-outcome sum(size*price) + buy/sell split"
         },
         "display_only": true,
@@ -11149,7 +11157,7 @@
       "footprints": {
         "sources": {
           "prophetx": {
-            "events_total": 10,
+            "events_total": 11,
             "main_events": [
               {
                 "minutes_to_tip": 1254.9,
@@ -11278,7 +11286,7 @@
         "exchange_above_company_betfair": null,
         "exchange_close_vs_company": {
           "prophetx": {
-            "close_underdog_p": 46.9,
+            "close_underdog_p": 46.5,
             "above_company": false
           },
           "kalshi": {
@@ -11300,7 +11308,7 @@
           "money_underdog_pct": 78,
           "tickets_favorite_pct": 64,
           "money_favorite_pct": 22,
-          "as_of_bj": "2026-12-26T04:54:41.382011+08:00",
+          "as_of_bj": "2026-12-26T05:00:41.393670+08:00",
           "source": "AN public-betting DK (splits_dense last tick)",
           "spread_tickets_underdog_pct": 60,
           "spread_money_underdog_pct": 62,
@@ -11353,8 +11361,8 @@
           "lean": "blue",
           "open_p": 35.8,
           "close_p": 38.3,
-          "ticks": 1200,
-          "total_stake_usd": 165432.72,
+          "ticks": 1202,
+          "total_stake_usd": 164568.75,
           "total_stake_disp": "$16.5万"
         },
         "kalshi": {
@@ -11443,18 +11451,18 @@
             "volume_usd": 63160.76,
             "open_interest": 53015.88,
             "buy": {
-              "shares": 61058.5,
-              "usd": 22637.18,
-              "trades": 1230
+              "shares": 61101.18,
+              "usd": 22653.83,
+              "trades": 1233
             },
             "sell": {
               "shares": 3070.14,
               "usd": 1995.63,
               "trades": 61
             },
-            "total_shares": 64128.64,
-            "total_usd": 24632.81,
-            "volume_fp": 64128.64
+            "total_shares": 64171.32,
+            "total_usd": 24649.46,
+            "volume_fp": 64171.32
           },
           "home": {
             "code": "MIN",
@@ -11463,24 +11471,24 @@
             "volume_usd": 80831.02,
             "open_interest": 65620.56,
             "buy": {
-              "shares": 68626.27,
-              "usd": 43774.45,
-              "trades": 1856
+              "shares": 76530.89,
+              "usd": 48675.32,
+              "trades": 1863
             },
             "sell": {
               "shares": 13693.63,
               "usd": 5044.23,
               "trades": 157
             },
-            "total_shares": 82319.9,
-            "total_usd": 48818.68,
-            "volume_fp": 82280.63
+            "total_shares": 90224.52,
+            "total_usd": 53719.55,
+            "volume_fp": 90224.52
           },
           "as_of_bj": "2026-12-26T04:53:01.906046+08:00",
           "source": "Kalshi markets API volume_fp per team (lifetime)",
-          "shadow_as_of_bj": "2026-12-26T05:00:23.378187+08:00",
+          "shadow_as_of_bj": "2026-12-26T05:02:23.338464+08:00",
           "shadow_window_start_bj": "2026-12-22T04:26:20.897442+08:00",
-          "shadow_trades_count": 3304,
+          "shadow_trades_count": 3314,
           "shadow_source": "Kalshi trade-api trades, per-team taker_side yes/no"
         },
         "polymarket": {
@@ -11519,7 +11527,7 @@
           "window_start_bj": "2026-12-14T02:24:22+08:00",
           "backfill_complete": true,
           "trades_count": 570,
-          "last_updated_bj": "2026-12-26T05:00:12.167636+08:00",
+          "last_updated_bj": "2026-12-26T05:02:12.199239+08:00",
           "source": "Polymarket data-api trades, per-outcome sum(size*price) + buy/sell split"
         },
         "display_only": true,
@@ -11560,13 +11568,13 @@
               "p_pct": 37.6
             }
           ],
-          "net_pts": 1.1,
-          "lean": "blue",
+          "net_pts": 0.9,
+          "lean": "flat",
           "open_p": 36.6,
-          "close_p": 37.7,
-          "ticks": 1050,
-          "total_stake_usd": 81294.58,
-          "total_stake_disp": "$8.1万"
+          "close_p": 37.5,
+          "ticks": 1052,
+          "total_stake_usd": 97882.64,
+          "total_stake_disp": "$9.8万"
         },
         "kalshi": {
           "events_total": 0,
@@ -11639,18 +11647,18 @@
             "volume_usd": 180064.95,
             "open_interest": 104315.95,
             "buy": {
-              "shares": 64631.68,
-              "usd": 41178.91,
-              "trades": 1211
+              "shares": 72494.47,
+              "usd": 46211.08,
+              "trades": 1221
             },
             "sell": {
-              "shares": 5151.54,
-              "usd": 1918.45,
-              "trades": 83
+              "shares": 5159.16,
+              "usd": 1921.27,
+              "trades": 84
             },
-            "total_shares": 69783.22,
-            "total_usd": 43097.36,
-            "volume_fp": 182397.03
+            "total_shares": 77653.63,
+            "total_usd": 48132.35,
+            "volume_fp": 190252.2
           },
           "home": {
             "code": "GSW",
@@ -11659,24 +11667,24 @@
             "volume_usd": 81569.1,
             "open_interest": 73233.16,
             "buy": {
-              "shares": 54226.55,
-              "usd": 20665.43,
-              "trades": 1510
+              "shares": 54457.33,
+              "usd": 20753.13,
+              "trades": 1514
             },
             "sell": {
-              "shares": 6089.19,
-              "usd": 3856.93,
-              "trades": 160
+              "shares": 6091.19,
+              "usd": 3858.19,
+              "trades": 161
             },
-            "total_shares": 60315.74,
-            "total_usd": 24522.36,
-            "volume_fp": 82697.73
+            "total_shares": 60548.52,
+            "total_usd": 24611.32,
+            "volume_fp": 82926.71
           },
           "as_of_bj": "2026-12-26T04:53:01.906046+08:00",
           "source": "Kalshi markets API volume_fp per team (lifetime)",
-          "shadow_as_of_bj": "2026-12-26T05:00:23.378187+08:00",
+          "shadow_as_of_bj": "2026-12-26T05:02:23.338464+08:00",
           "shadow_window_start_bj": "2026-12-25T04:13:21.479071+08:00",
-          "shadow_trades_count": 2964,
+          "shadow_trades_count": 2980,
           "shadow_source": "Kalshi trade-api trades, per-team taker_side yes/no"
         },
         "polymarket": {
@@ -11715,7 +11723,7 @@
           "window_start_bj": "2026-12-12T15:52:28+08:00",
           "backfill_complete": true,
           "trades_count": 475,
-          "last_updated_bj": "2026-12-26T05:00:12.167636+08:00",
+          "last_updated_bj": "2026-12-26T05:02:12.199239+08:00",
           "source": "Polymarket data-api trades, per-outcome sum(size*price) + buy/sell split"
         },
         "display_only": true,
@@ -11737,7 +11745,7 @@
   "daily_summary": {
     "date_bj": "2026-12-26",
     "us_date": null,
-    "generated_at_bj": "2026-12-26T05:00:04.745296+08:00",
+    "generated_at_bj": "2026-12-26T05:02:04.710297+08:00",
     "predicted": 0,
     "correct": 0,
     "wrong": 0,
